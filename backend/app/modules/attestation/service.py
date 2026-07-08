@@ -77,6 +77,19 @@ def create_session(
     return session
 
 
+def expire_stale_sessions(db: Session) -> int:
+    """Beat job body: hygiene for issued-but-never-used sessions (enforced on-read too)."""
+    result = db.execute(
+        update(CaptureSession)
+        .where(
+            CaptureSession.status == SessionStatus.ISSUED,
+            CaptureSession.expires_at < datetime.now(UTC),
+        )
+        .values(status=SessionStatus.EXPIRED)
+    )
+    return result.rowcount or 0
+
+
 def consume_session(
     db: Session, session_id: uuid.UUID, task_id: uuid.UUID, worker_id: uuid.UUID
 ) -> CaptureSession:

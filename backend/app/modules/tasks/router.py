@@ -45,6 +45,17 @@ def claim_task(
     return TaskOut.from_task(task)
 
 
+@router.post("/{task_id}/cancel", response_model=TaskOut)
+def cancel_task(
+    task_id: uuid.UUID,
+    poster_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> TaskOut:
+    task = service.cancel_task(db, task_id, poster_id)
+    db.commit()
+    return TaskOut.from_task(task)
+
+
 @router.get("", response_model=list[TaskOut])
 def list_tasks(
     status: TaskStatus | None = None,

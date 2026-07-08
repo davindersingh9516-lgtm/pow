@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import ForbiddenError, InvalidStateError, NotFoundError
+from app.modules.notifications import service as notifications_service
 from app.modules.tasks.models import EscrowStatus, Task, TaskStatus
 from app.modules.tasks.schemas import TaskCreate
 from app.modules.users.models import UserRole
@@ -81,6 +82,67 @@ def claim_task(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID) -> Task:
         raise InvalidStateError(f"task not claimable (status={task.status})")
     db.refresh(task)
     return task
+
+
+def cancel_task(db: Session, task_id: uuid.UUID, poster_id: uuid.UUID) -> Task:
+    task = _get_task(db, task_id)
+    if task.poster_id != poster_id:
+        raise ForbiddenError("not your task")
+    if task.status not in (TaskStatus.DRAFT, TaskStatus.OPEN):
+        # Claimed/submitted work in flight goes through the dispute flow, not cancel.
+        raise InvalidStateError(f"only draft/open tasks can be cancelled (status={task.status})")
+    if task.escrow_status == EscrowStatus.HELD:
+        wallet_service.refund_escrow(db, task)
+        task.escrow_status = EscrowStatus.REFUNDED
+    task.status = TaskStatus.CANCELLED
+    db.flush()
+    return task
+
+
+def relist_expired_claims(db: Session) -> int:
+    """Beat job body: no-show claims free the task for other workers (blueprint §6)."""
+    now = datetime.now(UTC)
+    tasks = list(
+        db.execute(
+            select(Task).where(Task.status == TaskStatus.CLAIMED, Task.claim_expires_at < now)
+        ).scalars()
+    )
+    for task in tasks:
+        worker_id = task.claimed_by
+        task.status = TaskStatus.OPEN
+        task.claimed_by = None
+        task.claimed_at = None
+        task.claim_expires_at = None
+        if worker_id is not None:
+            notifications_service.notify(
+                db,
+                worker_id,
+                "Claim expired",
+                f"“{task.title}” went back to the feed — claim again if you're still nearby.",
+            )
+    db.flush()
+    return len(tasks)
+
+
+def expire_open_tasks(db: Session) -> int:
+    """Beat job body: open tasks past their deadline expire and refund the poster."""
+    now = datetime.now(UTC)
+    tasks = list(
+        db.execute(
+            select(Task).where(
+                Task.status == TaskStatus.OPEN,
+                Task.expires_at.is_not(None),
+                Task.expires_at < now,
+            )
+        ).scalars()
+    )
+    for task in tasks:
+        if task.escrow_status == EscrowStatus.HELD:
+            wallet_service.refund_escrow(db, task)
+            task.escrow_status = EscrowStatus.REFUNDED
+        task.status = TaskStatus.EXPIRED
+    db.flush()
+    return len(tasks)
 
 
 def get_task(db: Session, task_id: uuid.UUID) -> Task:

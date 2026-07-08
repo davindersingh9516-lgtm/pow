@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import InvalidStateError
+from app.modules.notifications import service as notifications_service
 from app.modules.proofs.models import Proof, ProofMedia, ProofStatus
 from app.modules.tasks.models import EscrowStatus, Task, TaskStatus, VerificationTier
 from app.modules.tasks.service import CLAIM_TTL
@@ -85,6 +86,12 @@ def accept_proof(db: Session, proof: Proof, task: Task) -> None:
     task.status = TaskStatus.PAID
     task.escrow_status = EscrowStatus.RELEASED
     db.flush()
+    notifications_service.notify(
+        db,
+        proof.worker_id,
+        "Payment released 🎉",
+        f"“{task.title}” verified — funds moved to your wallet.",
+    )
 
 
 def reject_proof(db: Session, proof: Proof, task: Task) -> None:
@@ -97,6 +104,12 @@ def reject_proof(db: Session, proof: Proof, task: Task) -> None:
     task.claimed_at = None
     task.claim_expires_at = None
     db.flush()
+    notifications_service.notify(
+        db,
+        proof.worker_id,
+        "Proof rejected",
+        f"“{task.title}” didn't pass review. The task has been relisted.",
+    )
 
 
 def request_resubmit(db: Session, proof: Proof, task: Task) -> None:
@@ -106,3 +119,9 @@ def request_resubmit(db: Session, proof: Proof, task: Task) -> None:
     task.status = TaskStatus.CLAIMED
     task.claim_expires_at = datetime.now(UTC) + CLAIM_TTL
     db.flush()
+    notifications_service.notify(
+        db,
+        proof.worker_id,
+        "Retake requested",
+        f"One more capture needed for “{task.title}” — you have 30 minutes.",
+    )

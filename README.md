@@ -38,6 +38,11 @@ alembic upgrade head
 # 4. Run
 uvicorn app.main:app --reload
 # → http://127.0.0.1:8000/health   docs: /docs
+
+# 5. Background jobs (claim relist, task expiry, push) — separate terminal:
+celery -A app.core.celery_app worker -B --pool=solo   # --pool=solo on Windows
+
+# Demo data: python -m app.scripts.seed_demo
 ```
 
 Tests: `pytest` · Lint: `ruff check .` (both run in CI)
