@@ -7,8 +7,16 @@ hardcodes style values (blueprint §7). `App.tsx` already consumes them.
 ## Run
 
 ```powershell
-npm run android    # or: npm run web / scan QR with Expo Go via npx expo start
+# 1. Backend up + demo tasks seeded:
+#    (backend)  uvicorn app.main:app   ·   python -m app.scripts.seed_demo
+# 2. App:
+npx expo start          # scan QR with Expo Go, or press "a" for Android emulator
 ```
+
+Real device? Set your computer's LAN IP in [lib/config.ts](lib/config.ts).
+Flow: feed → claim → guided capture (camera + GPS + on-device Ed25519 signing per
+[docs/proof-spec.md](../../docs/proof-spec.md)) → verification result. Crypto interop
+with the backend is checked by `node scripts/interop-check.mjs`.
 
 ## Non-negotiables (blueprint §7)
 

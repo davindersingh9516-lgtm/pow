@@ -1,39 +1,99 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 
+import { Button } from './components/ui';
+import { Proof, Task } from './lib/api';
+import { AppIdentity, bootstrapIdentity } from './lib/identity';
+import { CaptureScreen } from './screens/CaptureScreen';
+import { FeedScreen } from './screens/FeedScreen';
+import { ResultScreen } from './screens/ResultScreen';
+import { TaskScreen } from './screens/TaskScreen';
 import { palette, spacing, typography } from './theme/tokens';
 
+// Minimal in-memory stack; a real navigator lands with the design pass.
+type Screen =
+  | { name: 'feed' }
+  | { name: 'task'; task: Task }
+  | { name: 'capture'; task: Task }
+  | { name: 'result'; proof: Proof };
+
 export default function App() {
+  const [identity, setIdentity] = useState<AppIdentity | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [screen, setScreen] = useState<Screen>({ name: 'feed' });
+
+  const boot = () => {
+    setBootError(null);
+    bootstrapIdentity()
+      .then(setIdentity)
+      .catch((e) => setBootError(String(e?.message ?? e)));
+  };
+  useEffect(boot, []);
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.badge}>● VERIFIED</Text>
-      <Text style={styles.title}>Proof-of-Real-World</Text>
-      <Text style={styles.subtitle}>Worker app shell — Phase 0</Text>
+    <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
-    </View>
+      <View style={styles.topBar}>
+        {screen.name !== 'feed' ? (
+          <Pressable onPress={() => setScreen({ name: 'feed' })} hitSlop={12}>
+            <Text style={styles.back}>←  Tasks</Text>
+          </Pressable>
+        ) : (
+          <Text style={styles.brand}>
+            <Text style={{ color: palette.verified500 }}>●</Text> Proof-of-Real-World
+          </Text>
+        )}
+      </View>
+
+      {!identity ? (
+        <View style={styles.center}>
+          {bootError ? (
+            <>
+              <Text style={styles.errorTitle}>Can't reach the backend</Text>
+              <Text style={styles.errorHint}>{bootError}</Text>
+              <Button label="Retry" onPress={boot} />
+            </>
+          ) : (
+            <Text style={styles.errorHint}>Setting up your verified identity…</Text>
+          )}
+        </View>
+      ) : screen.name === 'feed' ? (
+        <FeedScreen
+          workerId={identity.workerId}
+          onOpenTask={(task) => setScreen({ name: 'task', task })}
+        />
+      ) : screen.name === 'task' ? (
+        <TaskScreen
+          task={screen.task}
+          workerId={identity.workerId}
+          onStartCapture={(task) => setScreen({ name: 'capture', task })}
+        />
+      ) : screen.name === 'capture' ? (
+        <CaptureScreen
+          task={screen.task}
+          identity={identity}
+          onDone={(proof) => setScreen({ name: 'result', proof })}
+        />
+      ) : (
+        <ResultScreen proof={screen.proof} onBack={() => setScreen({ name: 'feed' })} />
+      )}
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: { flex: 1, backgroundColor: palette.ink900 },
+  topBar: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  brand: { color: palette.textPrimary, fontSize: typography.size.md, fontWeight: '700' },
+  back: { color: palette.textSecondary, fontSize: typography.size.md },
+  center: {
     flex: 1,
-    backgroundColor: palette.ink900,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
+    gap: spacing.lg,
+    paddingHorizontal: spacing.xl,
   },
-  badge: {
-    color: palette.verified500,
-    fontSize: typography.size.sm,
-    letterSpacing: 2,
-  },
-  title: {
-    color: palette.textPrimary,
-    fontSize: typography.size.xl,
-    fontWeight: '600',
-  },
-  subtitle: {
-    color: palette.textSecondary,
-    fontSize: typography.size.md,
-  },
+  errorTitle: { color: palette.textPrimary, fontSize: typography.size.lg, fontWeight: '700' },
+  errorHint: { color: palette.textSecondary, fontSize: typography.size.sm, textAlign: 'center' },
 });
