@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.core.errors import DomainError
+from app.modules.attestation.router import router as attestation_router
 from app.modules.proofs.router import router as proofs_router
 from app.modules.tasks.router import router as tasks_router
 from app.modules.users.router import router as users_router
@@ -28,11 +29,11 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(wallet_router)
     app.include_router(tasks_router)
+    app.include_router(attestation_router)
     app.include_router(proofs_router)
     app.include_router(review_router)
 
-    # Still to ship (Phase 1): attestation, validators, disputes, safety,
-    # notifications routers + the MCP server.
+    # Still to ship (Phase 1): validators, disputes, safety, notifications routers.
     return app
 
 

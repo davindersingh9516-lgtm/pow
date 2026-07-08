@@ -53,13 +53,13 @@ def run_prechecks(db: Session, proof: Proof, task: Task) -> dict:
         "gps_within_radius": bool(gps_ok),
         "media_count": len(media),
         "duplicate_media": duplicate_media,
-        "attestation_present": bool(proof.attestation_verdict),
+        "attestation_valid": proof.attestation_verdict.get("valid") is True,
     }
     checks["all_passed"] = (
         checks["gps_within_radius"]
         and not duplicate_media
         and len(media) > 0
-        and checks["attestation_present"]
+        and checks["attestation_valid"]
     )
     return checks
 

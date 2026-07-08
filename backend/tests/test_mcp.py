@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.mcp.client import PorwApiError, PorwClient
-from tests.test_proofs_flow import TASK_LAT, TASK_LNG, _proof_body, _user
+from tests.proof_helpers import TASK_LAT, TASK_LNG, api_user, submit_attested_proof
 
 
 @pytest.fixture()
@@ -26,13 +26,10 @@ def test_agent_hires_verified_human_end_to_end(client: TestClient, agent: PorwCl
     assert task["escrow_status"] == "held"
 
     # A human worker picks it up and submits attested proof.
-    worker = _user(client, "worker")
+    worker = api_user(client, "worker")
     wh = {"X-User-Id": worker["id"]}
     assert client.post(f"/v1/tasks/{task['id']}/claim", headers=wh).status_code == 200
-    assert (
-        client.post(f"/v1/tasks/{task['id']}/proof", json=_proof_body(), headers=wh).status_code
-        == 201
-    )
+    assert submit_attested_proof(client, task, worker).status_code == 201
 
     # The agent sees the proof and its verification checks.
     proofs = agent.task_proofs(task["id"])
@@ -40,7 +37,7 @@ def test_agent_hires_verified_human_end_to_end(client: TestClient, agent: PorwCl
     assert proofs[0]["status"] == "in_validation"
     assert proofs[0]["ai_checks"]["all_passed"] is True
 
-    admin = _user(client, "admin")
+    admin = api_user(client, "admin")
     client.post(
         f"/v1/review/proofs/{proofs[0]['id']}/decision",
         json={"action": "approve"},

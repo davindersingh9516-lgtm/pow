@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -67,6 +67,8 @@ class Device(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
     platform: Mapped[DevicePlatform] = mapped_column(str_enum(DevicePlatform))
     fingerprint_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    # base64 raw Ed25519 public key; capture payloads must verify against it (D3).
+    pubkey: Mapped[str | None] = mapped_column(Text)
     attestation_status: Mapped[AttestationStatus] = mapped_column(
         str_enum(AttestationStatus), default=AttestationStatus.UNVERIFIED
     )

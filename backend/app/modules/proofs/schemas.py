@@ -5,7 +5,6 @@ from geoalchemy2.shape import to_shape
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.modules.proofs.models import MediaKind, Proof, ProofMedia, ProofStatus
-from app.modules.users.models import DevicePlatform
 
 SHA256_HEX = r"^[0-9a-f]{64}$"
 
@@ -20,17 +19,18 @@ class MediaIn(BaseModel):
 
 
 class ProofSubmit(BaseModel):
+    # Issued by POST /v1/tasks/{id}/capture-session; single-use, carries the nonce.
+    capture_session_id: uuid.UUID
+    # Opaque device-integrity token bound to the session nonce (Play Integrity /
+    # App Attest in production, dev-stub in development) — verified server-side (D2).
+    attestation_token: str = Field(min_length=2, max_length=8192)
     lat: float = Field(ge=-90, le=90)
     lng: float = Field(ge=-180, le=180)
     captured_at: AwareDatetime
-    challenge_nonce: str = Field(min_length=8, max_length=64)
-    # hash(media + GPS + time + challenge), signed on-device (threat-model D3).
-    # Signature verification against device keys lands with the attestation module.
+    # sha256 over the canonical payload (docs/proof-spec.md) — recomputed server-side.
     payload_hash: str = Field(pattern=SHA256_HEX)
-    payload_signature: str = Field(min_length=16)
-    device_fingerprint: str = Field(pattern=SHA256_HEX)
-    device_platform: DevicePlatform
-    attestation_verdict: dict = Field(default_factory=dict)
+    # base64 Ed25519 signature over payload_hash by the session device key (D3).
+    payload_signature: str = Field(min_length=16, max_length=512)
     media: list[MediaIn] = Field(min_length=1, max_length=10)
 
 

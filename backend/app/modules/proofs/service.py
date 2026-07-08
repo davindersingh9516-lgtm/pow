@@ -6,34 +6,19 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import InvalidStateError, NotFoundError
+from app.modules.attestation import service as attestation_service
+from app.modules.attestation.crypto import compute_payload_hash, verify_signature
+from app.modules.attestation.models import SessionStatus
+from app.modules.attestation.verifier import get_verifier
 from app.modules.proofs.models import Proof, ProofMedia
 from app.modules.proofs.schemas import ProofSubmit
 from app.modules.tasks.models import Task, TaskStatus
-from app.modules.users.models import Device, UserRole
+from app.modules.users.models import AttestationStatus, Device, UserRole
 from app.modules.users.service import require_role
 from app.modules.verification import service as verification_service
 
 # Blueprint §6: one retry — max 2 proofs per (task, worker).
 MAX_PROOFS_PER_TASK = 2
-
-
-def _get_or_create_device(db: Session, worker_id: uuid.UUID, data: ProofSubmit) -> Device:
-    device = db.execute(
-        select(Device).where(
-            Device.user_id == worker_id,
-            Device.fingerprint_sha256 == data.device_fingerprint,
-        )
-    ).scalar_one_or_none()
-    if device is None:
-        device = Device(
-            user_id=worker_id,
-            platform=data.device_platform,
-            fingerprint_sha256=data.device_fingerprint,
-        )
-        db.add(device)
-    device.last_seen_at = datetime.now(UTC)
-    db.flush()
-    return device
 
 
 def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: ProofSubmit) -> Proof:
@@ -56,24 +41,46 @@ def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: Pr
     if prior >= MAX_PROOFS_PER_TASK:
         raise InvalidStateError("resubmission limit reached (one retry)")
 
-    replay = db.execute(
-        select(Proof.id).where(Proof.payload_hash == data.payload_hash)
-    ).scalar_one_or_none()
-    if replay is not None:
-        # Friendly pre-check; the UNIQUE constraint is the real backstop (threat-model T4).
-        raise InvalidStateError("duplicate proof payload (replay rejected)")
+    session = attestation_service.consume_session(
+        db, data.capture_session_id, task_id, worker_id
+    )
+    device = db.get(Device, session.device_id)
 
-    device = _get_or_create_device(db, worker_id, data)
+    # D2 — device integrity, token bound to the session nonce.
+    verdict = get_verifier().verify(data.attestation_token, session.challenge_nonce)
+    if not verdict["valid"]:
+        device.attestation_status = AttestationStatus.FAILED
+        session.status = SessionStatus.USED  # burn the nonce — no second try on it
+        db.commit()  # security state must survive this rejected request
+        raise InvalidStateError("device attestation failed")
+    device.attestation_status = AttestationStatus.PASSED
+
+    # D3 — recompute the canonical payload hash; any tampering of GPS, time, nonce or
+    # media after signing shows up here.
+    expected_hash = compute_payload_hash(
+        session.challenge_nonce,
+        data.captured_at,
+        data.lat,
+        data.lng,
+        [m.sha256 for m in data.media],
+    )
+    if data.payload_hash != expected_hash:
+        raise InvalidStateError("payload hash mismatch (tampered submission)")
+    if device.pubkey is None or not verify_signature(
+        device.pubkey, data.payload_hash, data.payload_signature
+    ):
+        raise InvalidStateError("invalid payload signature")
+
     proof = Proof(
         task_id=task_id,
         worker_id=worker_id,
         device_id=device.id,
         captured_gps=WKTElement(f"POINT({data.lng} {data.lat})", srid=4326),
         captured_at=data.captured_at,
-        challenge_nonce=data.challenge_nonce,
+        challenge_nonce=session.challenge_nonce,
         payload_hash=data.payload_hash,
         payload_signature=data.payload_signature,
-        attestation_verdict=data.attestation_verdict,
+        attestation_verdict=verdict,  # server-produced, never client-supplied
     )
     db.add(proof)
     db.flush()
@@ -88,6 +95,7 @@ def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: Pr
                 captured_at=m.captured_at or data.captured_at,
             )
         )
+    session.status = SessionStatus.USED
     db.flush()
 
     task.status = TaskStatus.SUBMITTED
