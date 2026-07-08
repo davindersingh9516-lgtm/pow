@@ -1,16 +1,23 @@
 # PoRW Worker App (Expo / React Native, TypeScript)
 
-Phase 0: design tokens live in [theme/tokens.ts](theme/tokens.ts) — written BEFORE the Expo
-shell so no feature code ever hardcodes style values (blueprint §7).
+Initialized with `create-expo-app` (blank-typescript, Expo SDK 57). Design tokens live in
+[theme/tokens.ts](theme/tokens.ts) — written BEFORE the shell so no feature code ever
+hardcodes style values (blueprint §7). `App.tsx` already consumes them.
 
-Expo init (run when starting mobile work):
+## Run
 
 ```powershell
-npx create-expo-app@latest . --template blank-typescript
+npm run android    # or: npm run web / scan QR with Expo Go via npx expo start
 ```
 
-Then wire `theme/tokens.ts` into the Tailwind/NativeWind preset before the first screen.
+## Non-negotiables (blueprint §7)
 
-Non-negotiables (blueprint §7): dark default; guided full-screen proof-capture flow gets
-30–40% of design effort; skeletons everywhere; 44px+ targets; FlashList for lists; reanimated
-150–250ms ease-out motion; escrow + verification trail visible on every task.
+- Dark default; near-black surfaces, electric-green "verified" accent
+- Guided full-screen proof-capture flow gets 30–40% of design effort
+- Skeletons everywhere, never blank screens; designed empty/error states
+- 44px+ touch targets, haptics, 60fps lists (FlashList)
+- reanimated motion 150–250ms ease-out; celebrations on proof-accepted / payment-released
+- Escrow status + verification trail visible on every task
+
+Next (Phase 1): NativeWind + token preset, navigation shell, attested capture flow
+(backend counterpart: `modules/attestation`).

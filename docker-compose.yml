@@ -6,7 +6,8 @@ services:
       POSTGRES_PASSWORD: porw_dev
       POSTGRES_DB: porw
     ports:
-      - "5432:5432"
+      # Host 5434: a native Windows Postgres owns 5432 and nextpress owns 5433 here.
+      - "5434:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -18,7 +19,8 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      # Host 6380: another local project's Redis owns 6379 on this machine.
+      - "6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
