@@ -1,6 +1,11 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from app.core.config import settings
+from app.core.errors import DomainError
+from app.modules.tasks.router import router as tasks_router
+from app.modules.users.router import router as users_router
+from app.modules.wallet.router import router as wallet_router
 
 
 def create_app() -> FastAPI:
@@ -14,9 +19,16 @@ def create_app() -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok", "env": settings.app_env}
 
-    # Routers land here as modules ship (Phase 1):
-    # tasks, proofs, verification, attestation, users, wallet,
-    # validators, disputes, safety, notifications
+    @app.exception_handler(DomainError)
+    def domain_error(_request: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+    app.include_router(users_router)
+    app.include_router(wallet_router)
+    app.include_router(tasks_router)
+
+    # Still to ship (Phase 1): proofs, verification, attestation, validators,
+    # disputes, safety, notifications routers.
     return app
 
 
