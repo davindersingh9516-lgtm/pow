@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
@@ -17,6 +18,13 @@ def create_app() -> FastAPI:
         title="Proof-of-Real-World API",
         version="0.1.0",
         docs_url="/docs" if settings.app_env == "dev" else None,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
 
     @app.get("/health", tags=["ops"])

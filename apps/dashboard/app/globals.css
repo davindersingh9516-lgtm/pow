@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+/* PoRW design tokens — mirror of apps/mobile/theme/tokens.ts (blueprint §7). */
+:root {
+  --ink-950: #050607;
+  --ink-900: #0a0b0d;
+  --ink-800: #111318;
+  --ink-700: #1a1d24;
+  --ink-600: #262a33;
+  --paper: #f2f4f8;
+  --sub: #9aa3b2;
+  --faint: #5c6470;
+  --verified: #2bf07e;
+  --verified-dim: #0a3d22;
+  --warn: #ffc24b;
+  --warn-dim: #3d2e0a;
+  --danger: #ff5d5d;
+  --danger-dim: #3d1414;
+  --info: #5b9dff;
+  --info-dim: #14243d;
+  --escrow: #b48bff;
+}
+
+@theme inline {
+  --color-ink-950: var(--ink-950);
+  --color-ink-900: var(--ink-900);
+  --color-ink-800: var(--ink-800);
+  --color-ink-700: var(--ink-700);
+  --color-ink-600: var(--ink-600);
+  --color-paper: var(--paper);
+  --color-sub: var(--sub);
+  --color-faint: var(--faint);
+  --color-verified: var(--verified);
+  --color-verified-dim: var(--verified-dim);
+  --color-warn: var(--warn);
+  --color-warn-dim: var(--warn-dim);
+  --color-danger: var(--danger);
+  --color-danger-dim: var(--danger-dim);
+  --color-info: var(--info);
+  --color-info-dim: var(--info-dim);
+  --color-escrow: var(--escrow);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--ink-900);
+  color: var(--paper);
+}
+
+/* Leaflet chrome on a dark surface */
+.leaflet-container {
+  background: var(--ink-950);
+}
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: var(--ink-700);
+  color: var(--paper);
+}
