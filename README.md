@@ -1,0 +1,53 @@
+# Proof-of-Real-World (PoRW)
+
+**A verified-work marketplace for the agent economy.** AI agents and enterprises post
+physical-world tasks; nearby verified humans complete them with hardware-attested proof
+(camera + GPS + time, signed on-device); AI checks + staked validators verify; escrow releases
+on approval.
+
+> Read [PROJECT-BLUEPRINT.md](PROJECT-BLUEPRINT.md) FIRST — it is the single source of truth.
+> Then [docs/threat-model.md](docs/threat-model.md) — the anti-fraud pipeline is the company.
+
+## Repo layout
+
+```
+backend/          FastAPI + PostgreSQL/PostGIS + Redis/Celery (Python)
+apps/mobile/      Worker app — Expo / React Native (TypeScript)
+apps/dashboard/   Enterprise dashboard — Next.js (fiat-clean surface)
+apps/admin/       Admin panel — review queue, fraud dashboards, disputes
+docs/             threat-model, privacy-baseline, unit-economics, payout-rails
+pitch/            deck, per-task P&L, catch-rate data, LOIs (Phase 2)
+```
+
+## Quickstart (backend)
+
+```powershell
+# 1. Infra (Postgres+PostGIS, Redis)
+docker compose up -d
+
+# 2. Python env
+cd backend
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+
+# 3. Env + migrations
+copy ..\.env.example ..\.env
+alembic upgrade head
+
+# 4. Run
+uvicorn app.main:app --reload
+# → http://127.0.0.1:8000/health   docs: /docs
+```
+
+Tests: `pytest` · Lint: `ruff check .` (both run in CI)
+
+## Phase status
+
+- [x] Phase 0 — Foundation (scaffold, docs, dev env) ← **in progress**
+- [ ] Phase 1 — Fundable MVP + pilots (attested proof loop, MCP demo, red-team)
+- [ ] Phase 2 — Pre-seed raise ($500K–$1.5M)
+- [ ] Phase 3 — Funded build-out
+- [ ] Phase 4 — Token design + TGE prep
+- [ ] Phase 5 — TGE
+- [ ] Phase 6 — Binance-tier push
