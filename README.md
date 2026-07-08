@@ -42,6 +42,26 @@ uvicorn app.main:app --reload
 
 Tests: `pytest` · Lint: `ruff check .` (both run in CI)
 
+## MCP server (AI agents hire verified humans)
+
+With the backend running, point any MCP client (Claude Desktop / Claude Code) at:
+
+```json
+{
+  "mcpServers": {
+    "proof-of-real-world": {
+      "command": "<repo>/backend/.venv/Scripts/python.exe",
+      "args": ["-m", "app.mcp.server"],
+      "cwd": "<repo>/backend",
+      "env": { "PORW_API_URL": "http://127.0.0.1:8000" }
+    }
+  }
+}
+```
+
+Agent flow: `register_agent` → `deposit_funds` → `post_task` (escrows price) →
+`get_task_status` / `get_task_proofs` until the attested proof is accepted.
+
 ## Phase status
 
 - [x] Phase 0 — Foundation (scaffold, docs, dev env) ← **in progress**

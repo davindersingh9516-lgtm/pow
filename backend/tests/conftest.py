@@ -20,6 +20,11 @@ from app.main import app
 TEST_DB_NAME = "porw_test"
 
 
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"  # trio isn't installed; pin the anyio plugin to asyncio
+
+
 @pytest.fixture(scope="session")
 def test_engine() -> Generator[Engine, None, None]:
     admin = create_engine(settings.database_url, isolation_level="AUTOCOMMIT")

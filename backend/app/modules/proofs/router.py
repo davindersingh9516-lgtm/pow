@@ -27,6 +27,24 @@ def submit_proof(
     return ProofOut.from_proof(proof, service.get_media(db, proof.id))
 
 
+@router.get("/v1/tasks/{task_id}/proofs", response_model=list[ProofOut])
+def list_task_proofs(
+    task_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> list[ProofOut]:
+    task = db.get(Task, task_id)
+    if task is None:
+        raise NotFoundError("task not found")
+    user = get_user(db, user_id)
+    if user.role != UserRole.ADMIN and user_id != task.poster_id:
+        raise ForbiddenError("only the poster can list a task's proofs")
+    return [
+        ProofOut.from_proof(p, service.get_media(db, p.id))
+        for p in service.list_proofs_for_task(db, task_id)
+    ]
+
+
 @router.get("/v1/proofs/{proof_id}", response_model=ProofOut)
 def get_proof(
     proof_id: uuid.UUID,

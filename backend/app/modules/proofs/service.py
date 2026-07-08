@@ -106,3 +106,11 @@ def get_media(db: Session, proof_id: uuid.UUID) -> list[ProofMedia]:
     return list(
         db.execute(select(ProofMedia).where(ProofMedia.proof_id == proof_id)).scalars()
     )
+
+
+def list_proofs_for_task(db: Session, task_id: uuid.UUID) -> list[Proof]:
+    return list(
+        db.execute(
+            select(Proof).where(Proof.task_id == task_id).order_by(Proof.created_at)
+        ).scalars()
+    )
