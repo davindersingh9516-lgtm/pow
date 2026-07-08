@@ -1,0 +1,45 @@
+import uuid
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from app.core.auth import get_current_user_id
+from app.core.db import get_db
+from app.core.errors import ForbiddenError, NotFoundError
+from app.modules.proofs import service
+from app.modules.proofs.schemas import ProofOut, ProofSubmit
+from app.modules.tasks.models import Task
+from app.modules.users.models import UserRole
+from app.modules.users.service import get_user
+
+router = APIRouter(tags=["proofs"])
+
+
+@router.post("/v1/tasks/{task_id}/proof", response_model=ProofOut, status_code=201)
+def submit_proof(
+    task_id: uuid.UUID,
+    body: ProofSubmit,
+    worker_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> ProofOut:
+    proof = service.submit_proof(db, task_id, worker_id, body)
+    db.commit()
+    return ProofOut.from_proof(proof, service.get_media(db, proof.id))
+
+
+@router.get("/v1/proofs/{proof_id}", response_model=ProofOut)
+def get_proof(
+    proof_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> ProofOut:
+    proof = service.get_proof(db, proof_id)
+    task = db.get(Task, proof.task_id)
+    if task is None:
+        raise NotFoundError("task not found")
+    user = get_user(db, user_id)
+    # Proof media may contain third-party PII — only the involved parties see it
+    # (docs/privacy-baseline.md §6).
+    if user.role != UserRole.ADMIN and user_id not in (proof.worker_id, task.poster_id):
+        raise ForbiddenError("not a party to this proof")
+    return ProofOut.from_proof(proof, service.get_media(db, proof_id))

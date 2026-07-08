@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import ForbiddenError, InvalidStateError, NotFoundError
 from app.modules.tasks.models import EscrowStatus, Task, TaskStatus
 from app.modules.tasks.schemas import TaskCreate
-from app.modules.users.models import User, UserRole
+from app.modules.users.models import UserRole
+from app.modules.users.service import require_role
 from app.modules.wallet import service as wallet_service
 
 # Single-claim lock timeout (blueprint §6): an unfinished claim auto-expires and the
@@ -23,17 +24,8 @@ def _get_task(db: Session, task_id: uuid.UUID) -> Task:
     return task
 
 
-def _require_role(db: Session, user_id: uuid.UUID, role: UserRole) -> User:
-    user = db.get(User, user_id)
-    if user is None:
-        raise NotFoundError("user not found")
-    if user.role != role:
-        raise ForbiddenError(f"requires role {role}")
-    return user
-
-
 def create_task(db: Session, poster_id: uuid.UUID, data: TaskCreate) -> Task:
-    _require_role(db, poster_id, UserRole.POSTER)
+    require_role(db, poster_id, UserRole.POSTER)
     task = Task(
         poster_id=poster_id,
         category=data.category,
@@ -66,7 +58,7 @@ def publish_task(db: Session, task_id: uuid.UUID, poster_id: uuid.UUID) -> Task:
 
 
 def claim_task(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID) -> Task:
-    _require_role(db, worker_id, UserRole.WORKER)
+    require_role(db, worker_id, UserRole.WORKER)
     task = _get_task(db, task_id)
     if task.poster_id == worker_id:
         raise ForbiddenError("posters cannot claim their own tasks")
