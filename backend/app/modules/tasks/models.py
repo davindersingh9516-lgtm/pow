@@ -83,6 +83,8 @@ class Task(Base):
     claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set on payout; anchors the 72h poster dispute window (blueprint §6).
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

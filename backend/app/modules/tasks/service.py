@@ -44,11 +44,23 @@ def create_task(db: Session, poster_id: uuid.UUID, data: TaskCreate) -> Task:
 
 
 def publish_task(db: Session, task_id: uuid.UUID, poster_id: uuid.UUID) -> Task:
+    # Local import: safety imports tasks.models, so a top-level import would cycle.
+    from app.modules.safety import service as safety_service
+    from app.modules.safety.models import KybStatus
+
     task = _get_task(db, task_id)
     if task.poster_id != poster_id:
         raise ForbiddenError("not your task")
     if task.status != TaskStatus.DRAFT:
         raise InvalidStateError(f"only draft tasks can be published (status={task.status})")
+    if (
+        task.price_cents > safety_service.KYB_REQUIRED_ABOVE_CENTS
+        and safety_service.kyb_status(db, poster_id) != KybStatus.VERIFIED
+    ):
+        raise ForbiddenError(
+            "KYB verification required for tasks above "
+            f"${safety_service.KYB_REQUIRED_ABOVE_CENTS / 100:.0f} — submit via /v1/safety/kyb"
+        )
     # Escrow-before-open (docs/payout-rails.md §2): a task is never visible to workers
     # unless the money to pay them is already held.
     wallet_service.hold_escrow(db, task)

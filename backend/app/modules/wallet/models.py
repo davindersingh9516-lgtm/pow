@@ -25,6 +25,9 @@ class TxnKind(enum.StrEnum):
     ESCROW_HOLD = "escrow_hold"
     ESCROW_RELEASE = "escrow_release"
     ESCROW_REFUND = "escrow_refund"
+    DISPUTE_FEE = "dispute_fee"
+    DISPUTE_FEE_REFUND = "dispute_fee_refund"
+    DISPUTE_REFUND = "dispute_refund"
 
 
 class Account(Base):

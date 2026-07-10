@@ -85,6 +85,7 @@ def accept_proof(db: Session, proof: Proof, task: Task) -> None:
     # intermediate state when async payout rails ship.
     task.status = TaskStatus.PAID
     task.escrow_status = EscrowStatus.RELEASED
+    task.paid_at = datetime.now(UTC)
     db.flush()
     notifications_service.notify(
         db,

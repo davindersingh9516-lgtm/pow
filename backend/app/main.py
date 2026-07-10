@@ -5,8 +5,10 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.errors import DomainError
 from app.modules.attestation.router import router as attestation_router
+from app.modules.disputes.router import router as disputes_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.proofs.router import router as proofs_router
+from app.modules.safety.router import router as safety_router
 from app.modules.tasks.router import router as tasks_router
 from app.modules.users.router import router as users_router
 from app.modules.verification.router import router as review_router
@@ -42,8 +44,10 @@ def create_app() -> FastAPI:
     app.include_router(proofs_router)
     app.include_router(review_router)
     app.include_router(notifications_router)
+    app.include_router(disputes_router)
+    app.include_router(safety_router)
 
-    # Still to ship (Phase 1): validators, disputes, safety routers.
+    # Validators module (staked review, consensus) ships in Phase 3.
     return app
 
 

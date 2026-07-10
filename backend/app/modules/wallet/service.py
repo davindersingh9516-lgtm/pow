@@ -118,6 +118,58 @@ def release_escrow(db: Session, task: Task, worker_id: uuid.UUID) -> LedgerTrans
     )
 
 
+def dispute_fee_charge(
+    db: Session, poster_id: uuid.UUID, fee_cents: int, task_id: uuid.UUID
+) -> LedgerTransaction:
+    available = get_or_create_account(db, AccountKind.AVAILABLE, user_id=poster_id)
+    platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE)
+    _lock(db, available)
+    if balance(db, available) < fee_cents:
+        raise InsufficientFundsError("insufficient funds for the dispute fee")
+    return _post(
+        db, TxnKind.DISPUTE_FEE, [(available, -fee_cents), (platform, fee_cents)], task_id=task_id
+    )
+
+
+def dispute_fee_refund(
+    db: Session, poster_id: uuid.UUID, fee_cents: int, task_id: uuid.UUID
+) -> LedgerTransaction:
+    available = get_or_create_account(db, AccountKind.AVAILABLE, user_id=poster_id)
+    platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE)
+    return _post(
+        db,
+        TxnKind.DISPUTE_FEE_REFUND,
+        [(platform, -fee_cents), (available, fee_cents)],
+        task_id=task_id,
+    )
+
+
+def dispute_refund(db: Session, task: Task, worker_id: uuid.UUID) -> LedgerTransaction:
+    """Reverse a released payout after a lost dispute. The worker clawback can drive a
+    dev-phase negative balance; production prevents that via the 72h payout hold
+    aligned with the dispute window (docs/payout-rails.md)."""
+    worker_available = get_or_create_account(
+        db, AccountKind.AVAILABLE, user_id=worker_id, currency=task.currency
+    )
+    poster_available = get_or_create_account(
+        db, AccountKind.AVAILABLE, user_id=task.poster_id, currency=task.currency
+    )
+    platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE, currency=task.currency)
+    _lock(db, worker_available)
+    worker_cents = int(task.price_cents * TIER_WORKER_SHARE[task.tier])
+    platform_cents = task.price_cents - worker_cents
+    return _post(
+        db,
+        TxnKind.DISPUTE_REFUND,
+        [
+            (worker_available, -worker_cents),
+            (platform, -platform_cents),
+            (poster_available, task.price_cents),
+        ],
+        task_id=task.id,
+    )
+
+
 def refund_escrow(db: Session, task: Task) -> LedgerTransaction:
     escrow = get_or_create_account(
         db, AccountKind.ESCROW, user_id=task.poster_id, currency=task.currency
