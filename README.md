@@ -43,6 +43,9 @@ uvicorn app.main:app --reload
 celery -A app.core.celery_app worker -B --pool=solo   # --pool=solo on Windows
 
 # Demo data: python -m app.scripts.seed_demo
+
+# Red-team catch-rate (pitch KPI, blueprint §5/§10/§11):
+python -m app.scripts.redteam_report --rounds 25 --out ../pitch/catch-rate.md
 ```
 
 Tests: `pytest` · Lint: `ruff check .` (both run in CI)
