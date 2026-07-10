@@ -5,6 +5,7 @@ import { Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { Button } from './components/ui';
 import { Proof, Task } from './lib/api';
 import { AppIdentity, bootstrapIdentity } from './lib/identity';
+import { registerForPushNotifications } from './lib/pushNotifications';
 import { CaptureScreen } from './screens/CaptureScreen';
 import { FeedScreen } from './screens/FeedScreen';
 import { ResultScreen } from './screens/ResultScreen';
@@ -26,7 +27,10 @@ export default function App() {
   const boot = () => {
     setBootError(null);
     bootstrapIdentity()
-      .then(setIdentity)
+      .then((id) => {
+        setIdentity(id);
+        registerForPushNotifications(id.workerId); // best-effort, never blocks boot
+      })
       .catch((e) => setBootError(String(e?.message ?? e)));
   };
   useEffect(boot, []);

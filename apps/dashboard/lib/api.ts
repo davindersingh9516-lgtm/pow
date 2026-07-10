@@ -25,6 +25,45 @@ export type Stats = {
   escrow_held_cents: number;
 };
 
+export type Dispute = {
+  id: string;
+  task_id: string;
+  proof_id: string;
+  status: string;
+  reason: string;
+  fee_cents: number;
+  resolution_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+};
+
+export type KybRecord = {
+  user_id: string;
+  org_name: string;
+  status: string;
+  review_note: string | null;
+  submitted_at: string;
+};
+
+export type KycRecord = {
+  user_id: string;
+  full_name: string;
+  id_document_type: string;
+  id_document_reference: string;
+  status: string;
+  review_note: string | null;
+  submitted_at: string;
+};
+
+export type SafetyReport = {
+  id: string;
+  task_id: string;
+  category: string;
+  details: string;
+  status: string;
+  created_at: string;
+};
+
 // Dev identity: the dashboard runs as an auto-provisioned admin user (X-User-Id
 // header auth is a dev placeholder across the stack — see backend app/core/auth.py).
 let adminPromise: Promise<string> | null = null;
@@ -75,3 +114,27 @@ export const decideProof = (proofId: string, action: "approve" | "reject" | "res
     method: "POST",
     body: JSON.stringify({ action, note: "via ops dashboard" }),
   });
+
+export const fetchOpenDisputes = () => request<Dispute[]>("/v1/review/disputes");
+export const resolveDispute = (disputeId: string, outcome: "uphold_proof" | "refund_poster") =>
+  request<Dispute>(`/v1/review/disputes/${disputeId}/resolve`, {
+    method: "POST",
+    body: JSON.stringify({ outcome, note: "via ops dashboard" }),
+  });
+
+export const fetchPendingKyb = () => request<KybRecord[]>("/v1/review/kyb");
+export const decideKyb = (posterId: string, approve: boolean) =>
+  request<KybRecord>(`/v1/review/kyb/${posterId}/decision`, {
+    method: "POST",
+    body: JSON.stringify({ approve, note: "via ops dashboard" }),
+  });
+
+export const fetchPendingKyc = () => request<KycRecord[]>("/v1/review/kyc");
+export const decideKyc = (userId: string, approve: boolean) =>
+  request<KycRecord>(`/v1/review/kyc/${userId}/decision`, {
+    method: "POST",
+    body: JSON.stringify({ approve, note: "via ops dashboard" }),
+  });
+
+export const fetchOpenSafetyReports = () =>
+  request<SafetyReport[]>("/v1/review/safety-reports");

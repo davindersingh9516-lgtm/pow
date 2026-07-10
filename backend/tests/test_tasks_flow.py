@@ -40,7 +40,12 @@ def test_task_lifecycle_end_to_end(client: TestClient) -> None:
     assert resp.json()["status"] == "open"
     assert resp.json()["escrow_status"] == "held"
     bal = client.get("/v1/wallet/balance", headers=poster_hdr).json()
-    assert bal == {"available_cents": 700, "escrow_cents": 300, "currency": "USD"}
+    assert bal == {
+        "available_cents": 700,
+        "escrow_cents": 300,
+        "withdrawable_cents": 700,
+        "currency": "USD",
+    }
 
     # Worker claims → claimed with expiry set.
     resp = client.post(f"/v1/tasks/{task['id']}/claim", headers=worker_hdr)

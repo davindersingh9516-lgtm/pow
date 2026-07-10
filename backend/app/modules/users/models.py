@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -56,6 +56,28 @@ class User(Base):
     )
 
 
+class KycRecord(Base):
+    """Identity verification gating first withdrawal (threat-model D8). Mirrors the
+    KYB pattern (safety/models.py): submit -> PENDING -> admin VERIFIED/REJECTED,
+    never auto-approved. Real KYC vendor integration (Aadhaar/PAN, DigiLocker,
+    etc. — docs/payout-rails.md) replaces manual review at scale."""
+
+    __tablename__ = "kyc_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True)
+    full_name: Mapped[str] = mapped_column(String(200))
+    id_document_type: Mapped[str] = mapped_column(String(50))
+    id_document_reference: Mapped[str] = mapped_column(String(100))
+    status: Mapped[KycStatus] = mapped_column(str_enum(KycStatus), default=KycStatus.PENDING)
+    review_note: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Device(Base):
     """One row per (user, physical device) — device-fingerprint binding at signup is
     sybil layer 1 (threat-model D2/T6)."""
@@ -72,6 +94,12 @@ class Device(Base):
     attestation_status: Mapped[AttestationStatus] = mapped_column(
         str_enum(AttestationStatus), default=AttestationStatus.UNVERIFIED
     )
+    # App Attest enrollment state (iOS only; threat-model D2) — separate from the
+    # D3 Ed25519 signing key above. hex-encoded credential id / uncompressed P-256
+    # public key point, plus the strictly-increasing replay-protection counter.
+    app_attest_key_id: Mapped[str | None] = mapped_column(String(64))
+    app_attest_pubkey_der: Mapped[str | None] = mapped_column(Text)
+    app_attest_counter: Mapped[int | None] = mapped_column(BigInteger)
     first_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

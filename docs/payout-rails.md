@@ -35,9 +35,29 @@ refund path on dispute resolution. Internal ledger is double-entry from day 1
   the corridors above. NO public statement links points to any future token (blueprint §9).
 - Enterprise-facing surfaces stay fiat-clean: no token/crypto language anywhere posters look.
 
-## 4. Decision log
+## 4. Withdrawal engine (implemented, dev-rail only — threat-model D8)
+
+`POST /v1/wallet/withdraw` — the internal ledger side of a payout is real and
+tested (`backend/tests/test_withdraw.py`); it debits the internal AVAILABLE
+account and credits EXTERNAL. It does NOT yet move real money anywhere — no
+UPI/USDC rail is wired to the EXTERNAL leg. That integration is the actual
+Phase 2 payout-partner work; this engine is what a real rail plugs into.
+
+Controls enforced today:
+- **KYC-gated**: `user.kyc_status` must be `VERIFIED` (submit via
+  `POST /v1/users/kyc`, admin-reviewed via `/v1/review/kyc`, same pattern as
+  poster KYB) — never auto-approved.
+- **72h payout hold**: escrow released to a worker in the last
+  `payout_hold_hours` (default 72, matches the dispute window) is excluded
+  from the withdrawable balance, even though it's part of `available_cents`.
+- **Velocity limits**: `withdrawal_max_count_per_24h` (default 3) and
+  `withdrawal_max_cents_per_24h` (default 50,000) per user.
+- **Minimum withdrawal**: `withdrawal_min_cents` (default 100).
+
+## 5. Decision log
 
 | Date | Decision | Reason |
 |---|---|---|
 | 2026-07-08 | India-first payouts in INR/UPI, not USDC | Tax + off-ramp reality for Indian workers |
+| 2026-07-10 | Withdrawal engine built as an internal-ledger primitive first, real rail deferred | The KYC gate + velocity limits + payout hold are rail-independent controls; wiring a real UPI/USDC partner is a distinct, later integration |
 | 2026-07-08 | Build on x402 with plain-USDC fallback | Rail is real (txn count) but young; avoid hard dependency |

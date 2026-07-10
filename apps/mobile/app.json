@@ -35,6 +35,12 @@
         {
           "locationWhenInUsePermission": "PoRW verifies you are physically at the task location when capturing proof."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#2BF07E"
+        }
       ]
     ]
   }

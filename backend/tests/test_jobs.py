@@ -71,7 +71,12 @@ def test_expire_open_tasks_refunds_poster(client: TestClient, db: Session) -> No
     assert task_now["status"] == "expired"
     assert task_now["escrow_status"] == "refunded"
     bal = client.get("/v1/wallet/balance", headers={"X-User-Id": poster["id"]}).json()
-    assert bal == {"available_cents": 1000, "escrow_cents": 0, "currency": "USD"}
+    assert bal == {
+        "available_cents": 1000,
+        "escrow_cents": 0,
+        "withdrawable_cents": 1000,
+        "currency": "USD",
+    }
 
 
 def test_cancel_open_task_refunds(client: TestClient) -> None:

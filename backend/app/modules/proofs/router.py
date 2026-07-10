@@ -1,3 +1,4 @@
+import base64
 import uuid
 
 from fastapi import APIRouter, Depends
@@ -5,14 +6,27 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user_id
 from app.core.db import get_db
-from app.core.errors import ForbiddenError, NotFoundError
+from app.core.errors import ForbiddenError, InvalidStateError, NotFoundError
 from app.modules.proofs import service
-from app.modules.proofs.schemas import ProofOut, ProofSubmit
+from app.modules.proofs.schemas import MediaUploadIn, MediaUploadOut, ProofOut, ProofSubmit
 from app.modules.tasks.models import Task
 from app.modules.users.models import UserRole
 from app.modules.users.service import get_user
 
 router = APIRouter(tags=["proofs"])
+
+
+@router.post("/v1/media/upload", response_model=MediaUploadOut, status_code=201)
+def upload_media(
+    body: MediaUploadIn,
+    _worker_id: uuid.UUID = Depends(get_current_user_id),
+) -> MediaUploadOut:
+    try:
+        data = base64.b64decode(body.data_b64, validate=True)
+    except (ValueError, base64.binascii.Error) as exc:
+        raise InvalidStateError("data_b64 is not valid base64") from exc
+    key, sha = service.upload_media(body.kind, data)
+    return MediaUploadOut(storage_key=key, sha256=sha)
 
 
 @router.post("/v1/tasks/{task_id}/proof", response_model=ProofOut, status_code=201)

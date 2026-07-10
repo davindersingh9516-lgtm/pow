@@ -46,7 +46,12 @@ def test_agent_hires_verified_human_end_to_end(client: TestClient, agent: PorwCl
 
     assert agent.get_task(task["id"])["status"] == "paid"
     assert agent.task_proofs(task["id"])[0]["status"] == "accepted"
-    assert agent.balance() == {"available_cents": 700, "escrow_cents": 0, "currency": "USD"}
+    assert agent.balance() == {
+        "available_cents": 700,
+        "escrow_cents": 0,
+        "withdrawable_cents": 700,
+        "currency": "USD",
+    }
 
 
 def test_post_task_without_funds_fails_cleanly(agent: PorwClient) -> None:

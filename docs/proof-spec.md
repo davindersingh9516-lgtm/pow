@@ -15,8 +15,14 @@ worker app                                  backend
    |      expires_at (15 min)}                |
    |                                          |
    |  [get Play Integrity / App Attest token  |
-   |   WITH challenge_nonce; capture media;   |
-   |   sign payload_hash with device key]     |
+   |   WITH challenge_nonce; capture media]   |
+   |                                          |
+   |  POST /v1/media/upload {kind, data_b64}  |
+   |------------------------------------------>  stores bytes, content-addressed by
+   |  <- {storage_key, sha256}                |  server-computed sha256 (D5 needs
+   |                                          |  real bytes to inspect)
+   |  [sign payload_hash with device key —    |
+   |   sha256 MUST equal the upload response] |
    |                                          |
    |  POST /v1/tasks/{id}/proof               |
    |  {capture_session_id, attestation_token, |
@@ -54,16 +60,19 @@ order doesn't matter.
 | 3 | Attestation token verifies AND binds session nonce (provider) | 409 · device→FAILED · **nonce burned** |
 | 4 | `payload_hash` == recomputed canonical hash | 409 (tampered submission) |
 | 5 | Signature verifies against pinned device key | 409 |
-| 6 | Prechecks: GPS geofence (+50m buffer), media dedup vs history | flag → human review (never auto-reject) |
+| 6 | Prechecks (D5): GPS geofence (+50m), media dedup vs history, impossible-travel vs worker's last proof, vision-LLM genAI-detect + task-match | flag → human review (never auto-reject) |
 
 Rows 1–5 are protocol violations → hard reject. Row 6 is judgment → review queue.
 `ai_only` tier auto-accepts (and pays) when every check passes.
 
 ## 5. Providers
 
-- Production: Google Play Integrity (Android), Apple App Attest (iOS) — verifiers plug
-  into `modules/attestation/verifier.py`. ⚠️ Phase 1 tail: API keys + server-side
-  token verification + `attestation_provider` setting per platform.
+- Production: Google Play Integrity (Android), Apple App Attest (iOS) — real
+  server-side verifiers exist (`modules/attestation/providers/`), selected per
+  platform when `attestation_provider=live`. ⚠️ Needs real credentials
+  (service account / Apple Team ID) AND mobile-side native SDK integration
+  before it fires end-to-end — see `docs/attestation-providers.md` for exactly
+  what's real vs what's still needed.
 - Development: `dev-stub` (JSON token `{"nonce": ..., "integrity": "pass"|"fail"}`),
   hard-blocked outside `app_env=dev`.
 
@@ -71,4 +80,21 @@ Rows 1–5 are protocol violations → hard reject. Row 6 is judgment → review
 
 The scripted attack suite exercises rows 2–6: reused/expired sessions, wrong-nonce
 tokens, integrity-fail tokens, tampered GPS/media after signing, wrong-key signatures,
-duplicate media. Catch-rate per attack class is a pitch-deck KPI.
+duplicate media. Catch-rate per attack class is a pitch-deck KPI (`pitch/catch-rate.md`).
+
+## 7. D5 pre-checks in detail
+
+- **GPS geofence**: PostGIS `ST_DWithin` against the task's location + radius + a
+  50m accuracy buffer.
+- **Media dedup**: sha256/phash cross-checked against ALL historical
+  `proof_media` rows, not just this task.
+- **Impossible travel**: compares this proof's GPS to the SAME worker's most
+  recent other proof; flags if implied speed exceeds
+  `max_plausible_travel_kmh` (default 200 km/h). Substitutes for true
+  cell-tower/Wi-Fi cross-checks, which need native mobile modules Expo's
+  managed workflow doesn't expose.
+- **Vision-LLM check**: one model call does BOTH genAI-image detection and
+  task-brief matching (`modules/verification/ai_checks.py`). Needs the real
+  media bytes — uploaded via `POST /v1/media/upload` — and, in production,
+  `ANTHROPIC_API_KEY`. Fails closed (flags for review) on any error;
+  `dev-stub` provider (default) always passes without a network call.

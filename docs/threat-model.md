@@ -107,15 +107,15 @@ rules, worker panic/report button. See blueprint §6.
 
 | ID | Layer | Phase |
 |---|---|---|
-| D1 | In-app capture only; EXIF is attacker-controlled and NEVER treated as evidence | 1 |
-| D2 | Hardware attestation (Play Integrity / App Attest) + device fingerprint at signup | 1 |
-| D3 | Signed capture payloads: hash(media+GPS+time+challenge) signed on-device (C2PA-style) | 1 |
-| D4 | Randomized per-task capture challenges | 1 |
-| D5 | AI pre-checks: p-hash dedup, genAI detection, vision-LLM match, sensor cross-checks | 1 |
+| D1 | In-app capture only; EXIF is attacker-controlled and NEVER treated as evidence | 1 — done |
+| D2 | Hardware attestation (Play Integrity / App Attest) + device fingerprint at signup | 1 — server-side verifiers real; mobile SDK wiring pending (docs/attestation-providers.md) |
+| D3 | Signed capture payloads: hash(media+GPS+time+challenge) signed on-device (C2PA-style) | 1 — done |
+| D4 | Randomized per-task capture challenges | 1 — done (nonce); gesture/motion challenges are a later enhancement |
+| D5 | AI pre-checks: p-hash dedup, genAI detection, vision-LLM match, sensor cross-checks | 1 — done (impossible-travel substitutes for cell/Wi-Fi cross-check; see docs/proof-spec.md §7) |
 | D6 | Geo-disjoint staked human validation, 2-of-3 on high tier, appealable slashing | 1 (basic) / 3 (staked) |
 | D7 | Liveness — worker-identity assurance ONLY (sampled + high-value); NOT photo authenticity | 1 (sampled) |
-| D8 | KYC at first withdrawal + payout velocity limits | 1 |
-| D9 | Red-team program: scripted self-attacks, published catch-rate data | 1, continuous |
+| D8 | KYC at first withdrawal + payout velocity limits | 1 — done (docs/payout-rails.md §4) |
+| D9 | Red-team program: scripted self-attacks, published catch-rate data | 1, continuous — done (pitch/catch-rate.md) |
 
 ## 5. Red-team program (D9)
 

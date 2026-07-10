@@ -4,18 +4,24 @@ Real providers (Google Play Integrity, Apple App Attest) verify a signed token t
 binds our challenge nonce; they plug in behind the same interface. The dev stub keeps
 the exact flow — token → nonce binding → verdict — without external calls, so the
 rest of the pipeline is already provider-shaped.
+
+Verification is STATEFUL for App Attest (enrollment persists a public key + replay
+counter on the Device row) so every verifier takes (db, device) even though the
+dev-stub and Play Integrity paths are stateless and ignore them.
 """
 
-import json
 from typing import Protocol
 
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
+from app.modules.users.models import Device, DevicePlatform
 
 
 class AttestationVerifier(Protocol):
     provider: str
 
-    def verify(self, token: str, expected_nonce: str) -> dict: ...
+    def verify(self, db: Session, device: Device, token: str, expected_nonce: str) -> dict: ...
 
 
 class DevStubVerifier:
@@ -23,7 +29,9 @@ class DevStubVerifier:
 
     provider = "dev-stub"
 
-    def verify(self, token: str, expected_nonce: str) -> dict:
+    def verify(self, db: Session, device: Device, token: str, expected_nonce: str) -> dict:
+        import json
+
         try:
             parsed = json.loads(token)
         except ValueError:
@@ -38,10 +46,21 @@ class DevStubVerifier:
         }
 
 
-def get_verifier() -> AttestationVerifier:
+def get_verifier(platform: DevicePlatform) -> AttestationVerifier:
     if settings.attestation_provider == "dev-stub":
         if settings.app_env != "dev":
             raise RuntimeError("dev-stub attestation is not allowed outside app_env=dev")
         return DevStubVerifier()
-    # play-integrity / app-attest verifiers land here (Phase 1 tail).
+
+    if settings.attestation_provider == "live":
+        if platform == DevicePlatform.ANDROID:
+            from app.modules.attestation.providers.play_integrity import PlayIntegrityVerifier
+
+            return PlayIntegrityVerifier()
+        if platform == DevicePlatform.IOS:
+            from app.modules.attestation.providers.app_attest import AppAttestVerifier
+
+            return AppAttestVerifier()
+        raise NotImplementedError(f"no live attestation provider for platform: {platform}")
+
     raise NotImplementedError(f"unknown attestation provider: {settings.attestation_provider}")

@@ -1,8 +1,7 @@
-"""Verification pipeline v0 (threat-model D5): deterministic pre-checks + routing.
+"""Verification pipeline (threat-model D5): pre-checks + routing.
 
-GenAI-image detection, vision-LLM task-match scoring and challenge-nonce validation are
-Phase-1 follow-ups — each new check lands in proof.ai_checks under its own key so the
-admin fraud dashboard can chart catch-rates per check from day one.
+Every check lands in proof.ai_checks under its own key so the admin fraud
+dashboard can chart catch-rates per check from day one (blueprint §5.9).
 """
 
 from datetime import UTC, datetime
@@ -11,11 +10,14 @@ from geoalchemy2.shape import to_shape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.errors import InvalidStateError
 from app.modules.notifications import service as notifications_service
 from app.modules.proofs.models import Proof, ProofMedia, ProofStatus
+from app.modules.proofs.storage import get_storage
 from app.modules.tasks.models import EscrowStatus, Task, TaskStatus, VerificationTier
 from app.modules.tasks.service import CLAIM_TTL
+from app.modules.verification.ai_checks import get_vision_checker
 from app.modules.wallet import service as wallet_service
 
 # Typical consumer GPS accuracy, added to the task geofence so honest captures at the
@@ -23,10 +25,10 @@ from app.modules.wallet import service as wallet_service
 GPS_ACCURACY_BUFFER_M = 50
 
 
-def run_prechecks(db: Session, proof: Proof, task: Task) -> dict:
+def _check_gps_within_radius(db: Session, proof: Proof, task: Task) -> bool:
     point = to_shape(proof.captured_gps)
     capture_geog = func.ST_GeogFromText(f"SRID=4326;POINT({point.x} {point.y})")
-    gps_ok = db.execute(
+    return db.execute(
         select(
             func.ST_DWithin(
                 Task.location, capture_geog, Task.radius_m + GPS_ACCURACY_BUFFER_M
@@ -34,10 +36,9 @@ def run_prechecks(db: Session, proof: Proof, task: Task) -> dict:
         ).where(Task.id == task.id)
     ).scalar_one()
 
-    media = list(
-        db.execute(select(ProofMedia).where(ProofMedia.proof_id == proof.id)).scalars()
-    )
-    duplicate_media = (
+
+def _check_duplicate_media(db: Session, proof: Proof, media: list[ProofMedia]) -> bool:
+    return (
         db.execute(
             select(func.count())
             .select_from(ProofMedia)
@@ -50,17 +51,105 @@ def run_prechecks(db: Session, proof: Proof, task: Task) -> dict:
         > 0
     )
 
+
+def _check_impossible_travel(db: Session, proof: Proof) -> dict:
+    """GPS-history cross-check (threat-model.md T3) — this worker's implied travel
+    speed since their last proof must be physically plausible. Substitutes for
+    true cell/Wi-Fi sensor cross-checks, which need native mobile modules not
+    present in this Expo app; uses only data we already store."""
+    prior = db.execute(
+        select(Proof)
+        .where(Proof.worker_id == proof.worker_id, Proof.id != proof.id)
+        .order_by(Proof.captured_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if prior is None:
+        return {"checked": False, "impossible": False}
+
+    prior_point = to_shape(prior.captured_gps)
+    distance_m = db.execute(
+        select(
+            func.ST_Distance(
+                Proof.captured_gps,
+                func.ST_GeogFromText(f"SRID=4326;POINT({prior_point.x} {prior_point.y})"),
+            )
+        ).where(Proof.id == proof.id)
+    ).scalar_one()
+
+    elapsed_hours = abs((proof.captured_at - prior.captured_at).total_seconds()) / 3600
+    if elapsed_hours > 0:
+        speed_kmh = (distance_m / 1000) / elapsed_hours
+    else:
+        speed_kmh = float("inf") if distance_m > 0 else 0.0
+    return {
+        "checked": True,
+        "distance_km": round(distance_m / 1000, 2),
+        "elapsed_hours": round(elapsed_hours, 4),
+        "implied_speed_kmh": None if speed_kmh == float("inf") else round(speed_kmh, 1),
+        "impossible": speed_kmh > settings.max_plausible_travel_kmh,
+    }
+
+
+def _check_vision(task: Task, media: list[ProofMedia]) -> dict:
+    """D5 genAI-detection + vision-LLM task-match, one model call. Fails CLOSED
+    (flags for review) on any error — a misconfigured/unreachable checker must
+    never silently pass a proof, and must never crash the submission request."""
+    checker = get_vision_checker()
+    if not media:
+        return {
+            "provider": checker.provider,
+            "looks_genuine": False,
+            "matches_task": False,
+            "error": "no media",
+        }
+    primary = media[0]
+    ext = primary.storage_key.rsplit(".", 1)[-1] if "." in primary.storage_key else "jpg"
+    try:
+        image_bytes = get_storage().read(primary.storage_key)
+    except OSError:
+        if checker.provider == "dev-stub":
+            image_bytes = b""  # dev-stub never inspects bytes — safe to proceed
+        else:
+            return {
+                "provider": checker.provider,
+                "looks_genuine": False,
+                "matches_task": False,
+                "error": "media not found in storage",
+            }
+    try:
+        brief = task.instructions.get("text", "") if isinstance(task.instructions, dict) else ""
+        return checker.check(image_bytes, ext, task.title, brief)
+    except Exception as exc:  # noqa: BLE001 — any checker failure must flag, never crash or pass
+        return {
+            "provider": checker.provider,
+            "looks_genuine": False,
+            "matches_task": False,
+            "error": f"vision check failed: {exc}",
+        }
+
+
+def run_prechecks(db: Session, proof: Proof, task: Task) -> dict:
+    media = list(
+        db.execute(select(ProofMedia).where(ProofMedia.proof_id == proof.id)).scalars()
+    )
+    vision = _check_vision(task, media)
+
     checks = {
-        "gps_within_radius": bool(gps_ok),
+        "gps_within_radius": bool(_check_gps_within_radius(db, proof, task)),
         "media_count": len(media),
-        "duplicate_media": duplicate_media,
+        "duplicate_media": _check_duplicate_media(db, proof, media),
         "attestation_valid": proof.attestation_verdict.get("valid") is True,
+        "travel": _check_impossible_travel(db, proof),
+        "vision": vision,
     }
     checks["all_passed"] = (
         checks["gps_within_radius"]
-        and not duplicate_media
+        and not checks["duplicate_media"]
         and len(media) > 0
         and checks["attestation_valid"]
+        and not checks["travel"]["impossible"]
+        and vision.get("looks_genuine") is True
+        and vision.get("matches_task") is True
     )
     return checks
 

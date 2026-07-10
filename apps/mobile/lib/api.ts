@@ -67,10 +67,13 @@ async function request<T>(
 }
 
 export const api = {
-  createWorker: (displayName: string) =>
+  createWorker: (
+    displayName: string,
+    device: { fingerprint: string; platform: string; pubkey: string },
+  ) =>
     request<{ id: string }>('/v1/users', {
       method: 'POST',
-      body: { role: 'worker', display_name: displayName },
+      body: { role: 'worker', display_name: displayName, device },
     }),
   openTasks: () => request<Task[]>('/v1/tasks?status=open'),
   task: (id: string) => request<Task>(`/v1/tasks/${id}`),
@@ -89,4 +92,16 @@ export const api = {
     }),
   submitProof: (taskId: string, userId: string, body: unknown) =>
     request<Proof>(`/v1/tasks/${taskId}/proof`, { method: 'POST', userId, body }),
+  uploadMedia: (userId: string, kind: 'photo' | 'video', dataB64: string) =>
+    request<{ storage_key: string; sha256: string }>('/v1/media/upload', {
+      method: 'POST',
+      userId,
+      body: { kind, data_b64: dataB64 },
+    }),
+  registerPushToken: (userId: string, token: string, platform: string) =>
+    request<void>('/v1/notifications/token', {
+      method: 'PUT',
+      userId,
+      body: { token, platform },
+    }),
 };

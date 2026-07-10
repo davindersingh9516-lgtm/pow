@@ -78,8 +78,15 @@ export function CaptureScreen({
       const lat = Number(position.coords.latitude.toFixed(6));
       const lng = Number(position.coords.longitude.toFixed(6));
 
-      setPhase({ name: 'submitting', step: 'Signing payload…' });
+      setPhase({ name: 'submitting', step: 'Uploading photo…' });
       const mediaSha = sha256Hex(toByteArray(photo.base64));
+      const uploaded = await api.uploadMedia(identity.workerId, 'photo', photo.base64);
+      if (uploaded.sha256 !== mediaSha) {
+        // Server-computed hash must match ours, or the upload was corrupted/tampered in transit.
+        throw new Error('upload integrity check failed — please retake');
+      }
+
+      setPhase({ name: 'submitting', step: 'Signing payload…' });
       const capturedAt = capturedAtNow();
       const payloadHash = computePayloadHash(session.challenge_nonce, capturedAt, lat, lng, [mediaSha]);
       const signature = signPayloadHash(payloadHash, identity.device.privkey);
@@ -101,7 +108,7 @@ export function CaptureScreen({
         media: [
           {
             kind: 'photo',
-            storage_key: `mobile/${task.id}/${Date.now()}.jpg`,
+            storage_key: uploaded.storage_key,
             sha256: mediaSha,
             phash: mediaSha.slice(0, 16), // TODO: real perceptual hash
           },

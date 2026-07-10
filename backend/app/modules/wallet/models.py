@@ -28,6 +28,7 @@ class TxnKind(enum.StrEnum):
     DISPUTE_FEE = "dispute_fee"
     DISPUTE_FEE_REFUND = "dispute_fee_refund"
     DISPUTE_REFUND = "dispute_refund"
+    WITHDRAWAL = "withdrawal"
 
 
 class Account(Base):

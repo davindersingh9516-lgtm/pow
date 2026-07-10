@@ -9,13 +9,25 @@ from app.modules.proofs.models import MediaKind, Proof, ProofMedia, ProofStatus
 SHA256_HEX = r"^[0-9a-f]{64}$"
 
 
+class MediaUploadIn(BaseModel):
+    kind: MediaKind
+    data_b64: str = Field(min_length=1)
+
+
+class MediaUploadOut(BaseModel):
+    storage_key: str
+    sha256: str
+
+
 class MediaIn(BaseModel):
     kind: MediaKind
     # Opaque reference until the media-upload service (presigned S3) ships.
     storage_key: str = Field(min_length=1, max_length=512)
     sha256: str = Field(pattern=SHA256_HEX)
     phash: str = Field(min_length=8, max_length=64)
-    captured_at: AwareDatetime | None = None
+    # No client-supplied captured_at (threat-model D1): a per-media timestamp here
+    # would be unsigned, unbound attack surface. Every media row's timestamp is
+    # derived from the top-level, hash-and-signature-bound ProofSubmit.captured_at.
 
 
 class ProofSubmit(BaseModel):

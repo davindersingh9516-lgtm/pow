@@ -1,10 +1,14 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import InsufficientFundsError, InvalidStateError
+from app.core.config import settings
+from app.core.errors import ForbiddenError, InsufficientFundsError, InvalidStateError
 from app.modules.tasks.models import Task, VerificationTier
+from app.modules.users.models import KycStatus
+from app.modules.users.service import get_user
 from app.modules.wallet.models import (
     Account,
     AccountKind,
@@ -167,6 +171,81 @@ def dispute_refund(db: Session, task: Task, worker_id: uuid.UUID) -> LedgerTrans
             (poster_available, task.price_cents),
         ],
         task_id=task.id,
+    )
+
+
+def held_recent_release_cents(db: Session, account: Account) -> int:
+    """Sum of escrow-release credits into `account` within the payout hold window
+    (docs/payout-rails.md, mirrors the 72h dispute window) — not yet withdrawable."""
+    cutoff = datetime.now(UTC) - timedelta(hours=settings.payout_hold_hours)
+    return db.execute(
+        select(func.coalesce(func.sum(LedgerEntry.amount_cents), 0))
+        .join(LedgerTransaction, LedgerTransaction.id == LedgerEntry.txn_id)
+        .where(
+            LedgerEntry.account_id == account.id,
+            LedgerTransaction.kind == TxnKind.ESCROW_RELEASE,
+            LedgerEntry.amount_cents > 0,
+            LedgerEntry.created_at > cutoff,
+        )
+    ).scalar_one()
+
+
+def withdrawable_balance(db: Session, user_id: uuid.UUID, currency: str = "USD") -> int:
+    account = get_or_create_account(db, AccountKind.AVAILABLE, user_id=user_id, currency=currency)
+    return max(0, balance(db, account) - held_recent_release_cents(db, account))
+
+
+def _velocity_used_last_24h(db: Session, account: Account) -> tuple[int, int]:
+    """(withdrawal count, total cents withdrawn) by this account in the last 24h."""
+    cutoff = datetime.now(UTC) - timedelta(hours=24)
+    row = db.execute(
+        select(func.count(), func.coalesce(func.sum(-LedgerEntry.amount_cents), 0))
+        .join(LedgerTransaction, LedgerTransaction.id == LedgerEntry.txn_id)
+        .where(
+            LedgerEntry.account_id == account.id,
+            LedgerTransaction.kind == TxnKind.WITHDRAWAL,
+            LedgerEntry.created_at > cutoff,
+        )
+    ).one()
+    return row[0], row[1]
+
+
+def withdraw(
+    db: Session, user_id: uuid.UUID, amount_cents: int, currency: str = "USD"
+) -> LedgerTransaction:
+    """threat-model D8: KYC-gated, velocity-limited, hold-window-respecting payout."""
+    if amount_cents < settings.withdrawal_min_cents:
+        raise InvalidStateError(
+            f"minimum withdrawal is {settings.withdrawal_min_cents} cents"
+        )
+    user = get_user(db, user_id)
+    if user.kyc_status != KycStatus.VERIFIED:
+        raise ForbiddenError(
+            "KYC verification required before withdrawal — submit via /v1/users/kyc"
+        )
+
+    available = get_or_create_account(db, AccountKind.AVAILABLE, user_id=user_id, currency=currency)
+    external = get_or_create_account(db, AccountKind.EXTERNAL, currency=currency)
+    _lock(db, available)
+
+    count_24h, cents_24h = _velocity_used_last_24h(db, available)
+    if count_24h >= settings.withdrawal_max_count_per_24h:
+        raise InvalidStateError(
+            f"withdrawal velocity limit reached ({settings.withdrawal_max_count_per_24h}/24h)"
+        )
+    if cents_24h + amount_cents > settings.withdrawal_max_cents_per_24h:
+        raise InvalidStateError(
+            f"withdrawal amount limit reached ({settings.withdrawal_max_cents_per_24h} cents/24h)"
+        )
+
+    withdrawable = max(0, balance(db, available) - held_recent_release_cents(db, available))
+    if amount_cents > withdrawable:
+        raise InsufficientFundsError(
+            f"insufficient withdrawable balance (available {withdrawable} cents — "
+            f"recently released funds are held {settings.payout_hold_hours}h)"
+        )
+    return _post(
+        db, TxnKind.WITHDRAWAL, [(available, -amount_cents), (external, amount_cents)]
     )
 
 

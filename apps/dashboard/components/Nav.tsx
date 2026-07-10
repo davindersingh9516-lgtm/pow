@@ -7,6 +7,8 @@ const LINKS = [
   { href: "/", label: "Overview" },
   { href: "/map", label: "Live proof map" },
   { href: "/review", label: "Review queue" },
+  { href: "/disputes", label: "Disputes" },
+  { href: "/compliance", label: "KYB / KYC / Safety" },
 ];
 
 export function Nav() {

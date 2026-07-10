@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.modules.wallet import service
 from app.modules.wallet.models import AccountKind
-from app.modules.wallet.schemas import BalanceOut, DepositIn
+from app.modules.wallet.schemas import BalanceOut, DepositIn, WithdrawIn
 
 router = APIRouter(prefix="/v1/wallet", tags=["wallet"])
 
@@ -23,6 +23,7 @@ def _balance_out(db: Session, user_id: uuid.UUID, currency: str) -> BalanceOut:
     return BalanceOut(
         available_cents=service.balance(db, available),
         escrow_cents=service.balance(db, escrow),
+        withdrawable_cents=service.withdrawable_balance(db, user_id, currency),
         currency=currency,
     )
 
@@ -38,6 +39,18 @@ def dev_deposit(
     if settings.app_env != "dev":
         raise HTTPException(status_code=403, detail="deposit faucet is dev-only")
     service.deposit(db, user_id, body.amount_cents, body.currency)
+    db.commit()
+    return _balance_out(db, user_id, body.currency)
+
+
+@router.post("/withdraw", response_model=BalanceOut)
+def withdraw(
+    body: WithdrawIn,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> BalanceOut:
+    # threat-model D8: KYC-gated, velocity-limited, payout-hold-respecting.
+    service.withdraw(db, user_id, body.amount_cents, body.currency)
     db.commit()
     return _balance_out(db, user_id, body.currency)
 

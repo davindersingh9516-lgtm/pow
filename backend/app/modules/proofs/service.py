@@ -5,6 +5,7 @@ from geoalchemy2 import WKTElement
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.errors import InvalidStateError, NotFoundError
 from app.modules.attestation import service as attestation_service
 from app.modules.attestation.crypto import compute_payload_hash, verify_signature
@@ -12,6 +13,7 @@ from app.modules.attestation.models import SessionStatus
 from app.modules.attestation.verifier import get_verifier
 from app.modules.proofs.models import Proof, ProofMedia
 from app.modules.proofs.schemas import ProofSubmit
+from app.modules.proofs.storage import compute_sha256, get_storage, storage_key_for
 from app.modules.tasks.models import Task, TaskStatus
 from app.modules.users.models import AttestationStatus, Device, UserRole
 from app.modules.users.service import require_role
@@ -19,6 +21,18 @@ from app.modules.verification import service as verification_service
 
 # Blueprint §6: one retry — max 2 proofs per (task, worker).
 MAX_PROOFS_PER_TASK = 2
+
+
+def upload_media(kind: str, data: bytes) -> tuple[str, str]:
+    """Stores raw capture bytes so D5's genAI-detection / vision-LLM checks have
+    a real image to inspect, and returns (storage_key, sha256) — the sha256 the
+    caller must fold into its D3 signed payload, matching what's now stored."""
+    if len(data) > settings.media_max_bytes:
+        raise InvalidStateError(f"media exceeds {settings.media_max_bytes} byte limit")
+    sha = compute_sha256(data)
+    key = storage_key_for(sha, kind)
+    get_storage().save(key, data)
+    return key, sha
 
 
 def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: ProofSubmit) -> Proof:
@@ -47,7 +61,9 @@ def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: Pr
     device = db.get(Device, session.device_id)
 
     # D2 — device integrity, token bound to the session nonce.
-    verdict = get_verifier().verify(data.attestation_token, session.challenge_nonce)
+    verdict = get_verifier(device.platform).verify(
+        db, device, data.attestation_token, session.challenge_nonce
+    )
     if not verdict["valid"]:
         device.attestation_status = AttestationStatus.FAILED
         session.status = SessionStatus.USED  # burn the nonce — no second try on it
@@ -92,7 +108,7 @@ def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: Pr
                 storage_key=m.storage_key,
                 sha256=m.sha256,
                 phash=m.phash,
-                captured_at=m.captured_at or data.captured_at,
+                captured_at=data.captured_at,
             )
         )
     session.status = SessionStatus.USED

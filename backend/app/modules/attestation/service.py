@@ -2,42 +2,17 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from app.core.errors import ForbiddenError, InvalidStateError, NotFoundError
+from app.core.errors import InvalidStateError, NotFoundError
 from app.modules.attestation.models import CaptureSession, SessionStatus
 from app.modules.attestation.schemas import SessionCreate
 from app.modules.tasks.models import Task, TaskStatus
-from app.modules.users.models import Device, UserRole
-from app.modules.users.service import require_role
+from app.modules.users.models import UserRole
+from app.modules.users.service import bind_device, require_role
 
 SESSION_TTL = timedelta(minutes=15)
-
-
-def _register_device(db: Session, worker_id: uuid.UUID, data: SessionCreate) -> Device:
-    device = db.execute(
-        select(Device).where(
-            Device.user_id == worker_id,
-            Device.fingerprint_sha256 == data.device_fingerprint,
-        )
-    ).scalar_one_or_none()
-    if device is None:
-        device = Device(
-            user_id=worker_id,
-            platform=data.device_platform,
-            fingerprint_sha256=data.device_fingerprint,
-            pubkey=data.device_pubkey,
-        )
-        db.add(device)
-    elif device.pubkey is None:
-        device.pubkey = data.device_pubkey
-    elif device.pubkey != data.device_pubkey:
-        # Key pinning: a known fingerprint can't silently rotate signing keys.
-        raise ForbiddenError("device key mismatch for this fingerprint")
-    device.last_seen_at = datetime.now(UTC)
-    db.flush()
-    return device
 
 
 def create_session(
@@ -53,7 +28,9 @@ def create_session(
     if task.claim_expires_at is not None and task.claim_expires_at < now:
         raise InvalidStateError("claim expired")
 
-    device = _register_device(db, worker_id, data)
+    device = bind_device(
+        db, worker_id, data.device_fingerprint, data.device_platform, data.device_pubkey
+    )
     # One live session per (task, worker): re-issuing supersedes older nonces so a
     # pre-generated capture against an old nonce can't be held in reserve.
     db.execute(

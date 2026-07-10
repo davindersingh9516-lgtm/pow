@@ -1,21 +1,46 @@
 import uuid
+from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user_id
 from app.core.db import get_db
 from app.core.errors import NotFoundError
-from app.modules.users.models import User
+from app.modules.users import service
+from app.modules.users.models import KycStatus, User, UserRole
 from app.modules.users.schemas import UserCreate, UserOut
+from app.modules.users.service import bind_device, require_role
 
-router = APIRouter(prefix="/v1/users", tags=["users"])
+router = APIRouter(tags=["users"])
 
 
-@router.post("", response_model=UserOut, status_code=201)
+class KycSubmit(BaseModel):
+    full_name: str = Field(min_length=2, max_length=200)
+    id_document_type: str = Field(min_length=2, max_length=50)
+    id_document_reference: str = Field(min_length=2, max_length=100)
+
+
+class KycOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: uuid.UUID
+    full_name: str
+    id_document_type: str
+    id_document_reference: str
+    status: KycStatus
+    review_note: str | None
+    submitted_at: datetime
+
+
+class KycDecision(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=1000)
+
+
+@router.post("/v1/users", response_model=UserOut, status_code=201)
 def create_user(body: UserCreate, db: Session = Depends(get_db)) -> User:
-    # Dev bootstrap: real signup arrives with device attestation + fingerprint binding
-    # (threat-model D2) as part of the attested-capture work.
     user = User(
         role=body.role,
         display_name=body.display_name,
@@ -23,11 +48,16 @@ def create_user(body: UserCreate, db: Session = Depends(get_db)) -> User:
         email=body.email,
     )
     db.add(user)
+    db.flush()
+    # Device fingerprint binding at signup (threat-model D2/T6, sybil layer 1) —
+    # optional because posters/admins have no device identity to bind.
+    if body.device is not None:
+        bind_device(db, user.id, body.device.fingerprint, body.device.platform, body.device.pubkey)
     db.commit()
     return user
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/v1/users/me", response_model=UserOut)
 def me(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
@@ -36,3 +66,39 @@ def me(
     if user is None:
         raise NotFoundError("user not found")
     return user
+
+
+@router.post("/v1/users/kyc", response_model=KycOut, status_code=201)
+def submit_kyc(
+    body: KycSubmit,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> KycOut:
+    record = service.submit_kyc(
+        db, user_id, body.full_name, body.id_document_type, body.id_document_reference
+    )
+    db.commit()
+    return KycOut.model_validate(record)
+
+
+@router.get("/v1/review/kyc", response_model=list[KycOut])
+def pending_kyc(
+    limit: int = Query(default=50, ge=1, le=100),
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> list[KycOut]:
+    require_role(db, user_id, UserRole.ADMIN)
+    return [KycOut.model_validate(r) for r in service.list_pending_kyc(db, limit)]
+
+
+@router.post("/v1/review/kyc/{target_user_id}/decision", response_model=KycOut)
+def decide_kyc(
+    target_user_id: uuid.UUID,
+    body: KycDecision,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> KycOut:
+    admin = require_role(db, user_id, UserRole.ADMIN)
+    record = service.review_kyc(db, target_user_id, admin.id, body.approve, body.note)
+    db.commit()
+    return KycOut.model_validate(record)
