@@ -57,3 +57,15 @@ body {
   background: var(--ink-700);
   color: var(--paper);
 }
+
+/* A proof that just arrived live pulses briefly so it's visible from across the
+   room (components/LiveMap.tsx useFreshIds). */
+@keyframes porw-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.porw-pin-fresh {
+  animation: porw-pulse 0.6s ease-in-out 3;
+  transform-box: fill-box;
+  transform-origin: center;
+}

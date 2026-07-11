@@ -9,9 +9,7 @@ import { usePoll } from "@/lib/usePoll";
 const LiveMap = dynamic(() => import("@/components/LiveMap"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-full items-center justify-center rounded-xl border border-ink-600 bg-ink-800 text-sm text-faint">
-      Loading map…
-    </div>
+    <div className="h-full animate-pulse rounded-xl border border-ink-600 bg-ink-800" />
   ),
 });
 

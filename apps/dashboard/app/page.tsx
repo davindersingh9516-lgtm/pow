@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+
+import { Skeleton } from "@/components/Skeleton";
 import { StatTile } from "@/components/StatTile";
 import { StatusPill } from "@/components/StatusPill";
 import { fetchRecentProofs, fetchStats } from "@/lib/api";
@@ -21,6 +24,21 @@ export default function Overview() {
   const { data: stats, error } = usePoll(fetchStats);
   const { data: proofs } = usePoll(fetchRecentProofs);
 
+  // Briefly highlights the "Flagged by checks" tile when a new flag lands — the
+  // fraud-catch demo act should be visible without staring at the number.
+  const prevFlagged = useRef<number | null>(null);
+  const [flagPulse, setFlagPulse] = useState(false);
+  useEffect(() => {
+    if (stats === null) return;
+    if (prevFlagged.current !== null && stats.proofs_flagged > prevFlagged.current) {
+      setFlagPulse(true);
+      const t = setTimeout(() => setFlagPulse(false), 2500);
+      prevFlagged.current = stats.proofs_flagged;
+      return () => clearTimeout(t);
+    }
+    prevFlagged.current = stats.proofs_flagged;
+  }, [stats]);
+
   return (
     <div className="flex max-w-5xl flex-col gap-8">
       <header>
@@ -36,27 +54,40 @@ export default function Overview() {
       </header>
 
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-3">
-        <StatTile label="Open tasks" value={stats ? String(stats.open_tasks) : "—"} />
+        <StatTile
+          label="Open tasks"
+          value={String(stats?.open_tasks)}
+          loading={stats === null}
+        />
         <StatTile
           label="Awaiting review"
-          value={stats ? String(stats.proofs_in_validation) : "—"}
+          value={String(stats?.proofs_in_validation)}
           dotColor="var(--warn)"
+          loading={stats === null}
         />
         <StatTile
           label="Proofs accepted"
-          value={stats ? String(stats.proofs_accepted) : "—"}
+          value={String(stats?.proofs_accepted)}
           dotColor="var(--verified)"
+          loading={stats === null}
         />
         <StatTile
           label="Flagged by checks"
-          value={stats ? String(stats.proofs_flagged) : "—"}
+          value={String(stats?.proofs_flagged)}
           dotColor="var(--danger)"
+          loading={stats === null}
+          pulse={flagPulse}
         />
-        <StatTile label="Tasks paid" value={stats ? String(stats.paid_tasks) : "—"} />
+        <StatTile
+          label="Tasks paid"
+          value={String(stats?.paid_tasks)}
+          loading={stats === null}
+        />
         <StatTile
           label="Escrow held"
-          value={stats ? money(stats.escrow_held_cents) : "—"}
+          value={stats ? money(stats.escrow_held_cents) : ""}
           dotColor="var(--escrow)"
+          loading={stats === null}
         />
       </section>
 
@@ -73,6 +104,23 @@ export default function Overview() {
               </tr>
             </thead>
             <tbody>
+              {proofs === null &&
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i} className="border-b border-ink-700 last:border-0">
+                    <td className="px-4 py-3">
+                      <Skeleton className="h-4 w-32" />
+                    </td>
+                    <td className="px-4 py-3">
+                      <Skeleton className="h-4 w-20" />
+                    </td>
+                    <td className="px-4 py-3">
+                      <Skeleton className="h-4 w-16" />
+                    </td>
+                    <td className="px-4 py-3">
+                      <Skeleton className="h-4 w-12" />
+                    </td>
+                  </tr>
+                ))}
               {(proofs ?? []).slice(0, 12).map((p) => (
                 <tr key={p.id} className="border-b border-ink-700 last:border-0">
                   <td className="max-w-xs truncate px-4 py-3">{p.task_title ?? p.task_id}</td>

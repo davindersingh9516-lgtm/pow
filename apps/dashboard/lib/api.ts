@@ -11,7 +11,7 @@ export type ProofRow = {
   captured_at: string;
   created_at: string;
   ai_checks: Record<string, unknown>;
-  media: { kind: string; storage_key: string; sha256: string }[];
+  media: { id: string; kind: string; storage_key: string; sha256: string }[];
 };
 
 export type Stats = {
@@ -106,6 +106,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return res.json() as Promise<T>;
 }
+
+// Media bytes need the same dev X-User-Id header as every other endpoint, but an
+// <img src> can't set custom headers — components/AuthedImage.tsx fetches with this
+// and renders a blob: URL instead.
+export async function authHeaders(): Promise<Record<string, string>> {
+  return { "X-User-Id": await ensureAdmin() };
+}
+
+export const mediaUrl = (proofId: string, mediaId: string) =>
+  `${API_URL}/v1/proofs/${proofId}/media/${mediaId}`;
 
 export const fetchStats = () => request<Stats>("/v1/review/stats");
 export const fetchRecentProofs = () => request<ProofRow[]>("/v1/review/proofs?limit=200");
