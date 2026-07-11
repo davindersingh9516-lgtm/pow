@@ -1,4 +1,9 @@
+import uuid
+from datetime import datetime
+
 from pydantic import BaseModel, Field
+
+from app.modules.wallet.models import AccountKind, TxnKind
 
 
 class DepositIn(BaseModel):
@@ -18,3 +23,15 @@ class BalanceOut(BaseModel):
     # hold window (threat-model D8) — this is what /wallet/withdraw will accept.
     withdrawable_cents: int
     currency: str
+
+
+class TransactionOut(BaseModel):
+    """One ledger entry on one of this user's accounts — signed (positive = credit,
+    negative = debit) — powers the mobile wallet screen's activity list (blueprint §7)."""
+
+    id: uuid.UUID
+    kind: TxnKind
+    account_kind: AccountKind
+    amount_cents: int
+    currency: str
+    created_at: datetime

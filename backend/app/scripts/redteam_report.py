@@ -49,7 +49,22 @@ def _keypair() -> tuple[Ed25519PrivateKey, str]:
     return priv, pub
 
 
+def _upload(client: TestClient, worker: dict) -> dict:
+    """Real upload via POST /v1/media/upload — submit_proof now requires the claimed
+    sha256 to actually exist in storage (threat-model D5/D9 fix), so a fabricated
+    hash with no bytes behind it is no longer sufficient to build a submission."""
+    resp = client.post(
+        "/v1/media/upload",
+        json={"kind": "photo", "data_b64": base64.b64encode(uuid.uuid4().bytes).decode()},
+        headers={"X-User-Id": worker["id"]},
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
 def _body(
+    client: TestClient,
+    worker: dict,
     session: dict,
     priv: Ed25519PrivateKey,
     *,
@@ -59,12 +74,20 @@ def _body(
     token_integrity: str = "pass",
     sign_key: Ed25519PrivateKey | None = None,
     body_lat: float | None = None,
-    media_sha: str | None = None,
+    reuse_sha256: str | None = None,
 ) -> dict:
     captured_at = datetime.now(UTC).replace(microsecond=0)
-    media_sha = media_sha or _sha()
-    media = [{"kind": "photo", "storage_key": "rt/shot.jpg", "sha256": media_sha,
-              "phash": media_sha[:16]}]
+    if reuse_sha256 is not None:
+        media_sha = reuse_sha256
+        # storage_key is ignored server-side (derived from sha256) — just needs to
+        # satisfy the schema's min_length, see proofs/schemas.py MediaIn.
+        media = [{"kind": "photo", "storage_key": "reused", "sha256": media_sha,
+                  "phash": media_sha[:16]}]
+    else:
+        up = _upload(client, worker)
+        media_sha = up["sha256"]
+        media = [{"kind": "photo", "storage_key": up["storage_key"], "sha256": media_sha,
+                  "phash": media_sha[:16]}]
     payload_hash = compute_payload_hash(
         session["challenge_nonce"], captured_at, lat, lng, [media_sha]
     )
@@ -96,7 +119,7 @@ class AttackClass:
     label: str
     threat: str
     # Builds the submission; may reuse `state` to carry cross-round artifacts.
-    build: Callable[[dict, Ed25519PrivateKey, dict], dict]
+    build: Callable[[TestClient, dict, dict, Ed25519PrivateKey, dict], dict]
     # "reject": defense must hard-reject (>=400) — protocol violations (D2/D3).
     # "flag": defense must accept-but-flag for human review (ai_checks.all_passed
     # is False) — judgment calls that must NOT auto-reject, so honest workers
@@ -107,32 +130,38 @@ class AttackClass:
     notes: list[str] = field(default_factory=list)
 
 
-def honest(session: dict, priv: Ed25519PrivateKey, _s: dict) -> dict:
-    return _body(session, priv)
+def honest(client: TestClient, worker: dict, session: dict, priv: Ed25519PrivateKey,
+           _s: dict) -> dict:
+    return _body(client, worker, session, priv)
 
 
-def genai_or_gallery(session: dict, priv: Ed25519PrivateKey, state: dict) -> dict:
+def genai_or_gallery(client: TestClient, worker: dict, session: dict, priv: Ed25519PrivateKey,
+                      state: dict) -> dict:
     # Reuse a previously-accepted media hash — stands in for pre-generated/replayed
     # imagery (a fresh genAI photo would still need a valid attested session, T1→T2/T4).
-    return _body(session, priv, media_sha=state.get("known_media", _sha()))
+    return _body(client, worker, session, priv, reuse_sha256=state.get("known_media"))
 
 
-def rooted_device(session: dict, priv: Ed25519PrivateKey, _s: dict) -> dict:
-    return _body(session, priv, token_integrity="fail")
+def rooted_device(client: TestClient, worker: dict, session: dict, priv: Ed25519PrivateKey,
+                   _s: dict) -> dict:
+    return _body(client, worker, session, priv, token_integrity="fail")
 
 
-def wrong_nonce_token(session: dict, priv: Ed25519PrivateKey, _s: dict) -> dict:
-    return _body(session, priv, token_nonce=_sha()[:32])
+def wrong_nonce_token(client: TestClient, worker: dict, session: dict, priv: Ed25519PrivateKey,
+                      _s: dict) -> dict:
+    return _body(client, worker, session, priv, token_nonce=_sha()[:32])
 
 
-def gps_spoof_after_sign(session: dict, priv: Ed25519PrivateKey, _s: dict) -> dict:
+def gps_spoof_after_sign(client: TestClient, worker: dict, session: dict, priv: Ed25519PrivateKey,
+                          _s: dict) -> dict:
     # Sign for the true far-away spot, claim the geofence in the body.
-    return _body(session, priv, lat=28.6139, lng=77.2090, body_lat=TASK_LAT)
+    return _body(client, worker, session, priv, lat=28.6139, lng=77.2090, body_lat=TASK_LAT)
 
 
-def wrong_key_signature(session: dict, priv: Ed25519PrivateKey, _s: dict) -> dict:
+def wrong_key_signature(client: TestClient, worker: dict, session: dict, priv: Ed25519PrivateKey,
+                         _s: dict) -> dict:
     attacker, _ = _keypair()
-    return _body(session, priv, sign_key=attacker)
+    return _body(client, worker, session, priv, sign_key=attacker)
 
 
 ATTACKS: list[AttackClass] = [
@@ -223,7 +252,7 @@ def run(rounds: int) -> tuple[int, int, dict]:
     task0 = _claimed_task(client, poster, worker0)
     priv0, pub0 = _keypair()
     sess0 = _open_session(client, task0, worker0, pub0, _sha())
-    seed_body = _body(sess0, priv0)
+    seed_body = _body(client, worker0, sess0, priv0)
     if client.post(
         f"/v1/tasks/{task0['id']}/proof", json=seed_body, headers={"X-User-Id": worker0["id"]}
     ).status_code == 201:
@@ -235,7 +264,7 @@ def run(rounds: int) -> tuple[int, int, dict]:
             task = _claimed_task(client, poster, worker)
             priv, pub = _keypair()
             sess = _open_session(client, task, worker, pub, _sha())
-            body = cls.build(sess, priv, state)
+            body = cls.build(client, worker, sess, priv, state)
             resp = client.post(
                 f"/v1/tasks/{task['id']}/proof", json=body,
                 headers={"X-User-Id": worker["id"]},

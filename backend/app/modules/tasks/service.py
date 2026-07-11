@@ -112,19 +112,29 @@ def cancel_task(db: Session, task_id: uuid.UUID, poster_id: uuid.UUID) -> Task:
 
 
 def relist_expired_claims(db: Session) -> int:
-    """Beat job body: no-show claims free the task for other workers (blueprint §6)."""
+    """Beat job body: no-show claims free the task for other workers (blueprint §6).
+
+    Status-guarded per-row UPDATE (same CAS pattern as claim_task) — a submission or
+    a fresh claim landing between the SELECT and this UPDATE must not be clobbered.
+    """
     now = datetime.now(UTC)
     tasks = list(
         db.execute(
             select(Task).where(Task.status == TaskStatus.CLAIMED, Task.claim_expires_at < now)
         ).scalars()
     )
+    relisted = 0
     for task in tasks:
         worker_id = task.claimed_by
-        task.status = TaskStatus.OPEN
-        task.claimed_by = None
-        task.claimed_at = None
-        task.claim_expires_at = None
+        won_race = db.execute(
+            update(Task)
+            .where(Task.id == task.id, Task.status == TaskStatus.CLAIMED)
+            .values(status=TaskStatus.OPEN, claimed_by=None, claimed_at=None, claim_expires_at=None)
+            .returning(Task.id)
+        ).scalar_one_or_none()
+        if won_race is None:
+            continue  # already claimed/submitted elsewhere between SELECT and UPDATE
+        relisted += 1
         if worker_id is not None:
             notifications_service.notify(
                 db,
@@ -133,11 +143,14 @@ def relist_expired_claims(db: Session) -> int:
                 f"“{task.title}” went back to the feed — claim again if you're still nearby.",
             )
     db.flush()
-    return len(tasks)
+    return relisted
 
 
 def expire_open_tasks(db: Session) -> int:
-    """Beat job body: open tasks past their deadline expire and refund the poster."""
+    """Beat job body: open tasks past their deadline expire and refund the poster.
+
+    Status-guarded UPDATE first — a claim landing between SELECT and UPDATE must win.
+    """
     now = datetime.now(UTC)
     tasks = list(
         db.execute(
@@ -148,13 +161,22 @@ def expire_open_tasks(db: Session) -> int:
             )
         ).scalars()
     )
+    expired = 0
     for task in tasks:
+        won_race = db.execute(
+            update(Task)
+            .where(Task.id == task.id, Task.status == TaskStatus.OPEN)
+            .values(status=TaskStatus.EXPIRED)
+            .returning(Task.id)
+        ).scalar_one_or_none()
+        if won_race is None:
+            continue  # claimed between SELECT and UPDATE — no longer open, leave it alone
         if task.escrow_status == EscrowStatus.HELD:
             wallet_service.refund_escrow(db, task)
             task.escrow_status = EscrowStatus.REFUNDED
-        task.status = TaskStatus.EXPIRED
+        expired += 1
     db.flush()
-    return len(tasks)
+    return expired
 
 
 def get_task(db: Session, task_id: uuid.UUID) -> Task:

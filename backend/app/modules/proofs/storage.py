@@ -27,10 +27,18 @@ class LocalDiskStorage:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
-        # Keys are server-generated (sha256-derived) — safe to join directly, but
-        # guard against path traversal from a malformed key regardless.
-        safe = key.replace("..", "").lstrip("/\\")
-        return self.root / safe
+        # Keys are server-generated (sha256-derived) — safe to join directly, but a
+        # malformed/attacker-supplied key must never escape `root`. `Path(root) / key`
+        # silently discards `root` if `key` looks like a Windows drive path ("C:/x")
+        # or a POSIX-absolute path — so reject those outright, then resolve and verify
+        # containment rather than trust string-level ".." stripping.
+        if ":" in key or key.startswith(("/", "\\")):
+            raise ValueError(f"invalid storage key: {key!r}")
+        candidate = (self.root / key).resolve()
+        root_resolved = self.root.resolve()
+        if not candidate.is_relative_to(root_resolved):
+            raise ValueError(f"storage key escapes storage root: {key!r}")
+        return candidate
 
     def save(self, key: str, data: bytes) -> None:
         path = self._path(key)

@@ -53,7 +53,7 @@ def open_dispute(db: Session, task_id: uuid.UUID, poster_id: uuid.UUID, reason: 
         raise InvalidStateError("no accepted proof to dispute")
 
     fee = dispute_fee_cents(task.price_cents)
-    wallet_service.dispute_fee_charge(db, poster_id, fee, task_id)
+    wallet_service.dispute_fee_charge(db, poster_id, fee, task_id, currency=task.currency)
     task.status = TaskStatus.DISPUTED
     dispute = Dispute(
         task_id=task_id,
@@ -88,7 +88,9 @@ def resolve_dispute(
 
     if refund_poster:
         wallet_service.dispute_refund(db, task, proof.worker_id)
-        wallet_service.dispute_fee_refund(db, dispute.opened_by, dispute.fee_cents, task.id)
+        wallet_service.dispute_fee_refund(
+            db, dispute.opened_by, dispute.fee_cents, task.id, currency=task.currency
+        )
         proof.status = ProofStatus.REJECTED  # overturned on re-review
         task.status = TaskStatus.REJECTED
         task.escrow_status = EscrowStatus.REFUNDED

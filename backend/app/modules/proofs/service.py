@@ -81,10 +81,14 @@ def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: Pr
         [m.sha256 for m in data.media],
     )
     if data.payload_hash != expected_hash:
+        session.status = SessionStatus.USED  # burn — no retry on a tampered payload
+        db.commit()
         raise InvalidStateError("payload hash mismatch (tampered submission)")
     if device.pubkey is None or not verify_signature(
         device.pubkey, data.payload_hash, data.payload_signature
     ):
+        session.status = SessionStatus.USED  # burn — no retry on a bad signature
+        db.commit()
         raise InvalidStateError("invalid payload signature")
 
     proof = Proof(
@@ -100,12 +104,26 @@ def submit_proof(db: Session, task_id: uuid.UUID, worker_id: uuid.UUID, data: Pr
     )
     db.add(proof)
     db.flush()
+    storage = get_storage()
     for m in data.media:
+        # Never trust the client's `storage_key` string — it's arbitrary input and,
+        # unguarded, was a path-traversal / arbitrary-file-read vector (threat-model
+        # D5/D9). Derive the real, content-addressed key from the claimed sha256 and
+        # require the bytes to actually exist there (i.e. really uploaded via
+        # POST /v1/media/upload) and match the claim — closes both the path escape
+        # and the "invent a hash to dodge duplicate-media detection" gap.
+        expected_key = storage_key_for(m.sha256, m.kind)
+        if not storage.exists(expected_key):
+            raise InvalidStateError(
+                f"media not found — upload via POST /v1/media/upload first ({m.kind})"
+            )
+        if compute_sha256(storage.read(expected_key)) != m.sha256:
+            raise InvalidStateError("stored media does not match claimed sha256")
         db.add(
             ProofMedia(
                 proof_id=proof.id,
                 kind=m.kind,
-                storage_key=m.storage_key,
+                storage_key=expected_key,
                 sha256=m.sha256,
                 phash=m.phash,
                 captured_at=data.captured_at,

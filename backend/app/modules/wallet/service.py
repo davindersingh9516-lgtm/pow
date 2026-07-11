@@ -17,13 +17,18 @@ from app.modules.wallet.models import (
     TxnKind,
 )
 
-# Worker share of task price per verification tier — docs/unit-economics.md §1. The
-# remainder (the take rate) stays with the platform and funds validators + AI checks.
-TIER_WORKER_SHARE = {
-    VerificationTier.AI_ONLY: 0.60,
-    VerificationTier.SINGLE_VALIDATOR: 0.55,
-    VerificationTier.CONSENSUS_2OF3: 0.50,
+# Worker share of task price per verification tier, in basis points — docs/unit-economics.md
+# §1. Integer math on purpose: money must never touch a binary float (0.55 has no exact
+# binary representation). The remainder (the take rate) stays with the platform.
+TIER_WORKER_SHARE_BPS = {
+    VerificationTier.AI_ONLY: 6000,
+    VerificationTier.SINGLE_VALIDATOR: 5500,
+    VerificationTier.CONSENSUS_2OF3: 5000,
 }
+
+
+def _worker_share_cents(price_cents: int, tier: VerificationTier) -> int:
+    return price_cents * TIER_WORKER_SHARE_BPS[tier] // 10000
 
 
 def get_or_create_account(
@@ -112,21 +117,30 @@ def release_escrow(db: Session, task: Task, worker_id: uuid.UUID) -> LedgerTrans
     platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE, currency=task.currency)
     _lock(db, escrow)
     # Worker gets the floor; the platform absorbs the rounding cent — conservation is exact.
-    worker_cents = int(task.price_cents * TIER_WORKER_SHARE[task.tier])
+    worker_cents = _worker_share_cents(task.price_cents, task.tier)
     platform_cents = task.price_cents - worker_cents
-    return _post(
+    txn = _post(
         db,
         TxnKind.ESCROW_RELEASE,
         [(escrow, -task.price_cents), (worker_available, worker_cents), (platform, platform_cents)],
         task_id=task.id,
     )
+    # Record the exact split actually paid — a later dispute_refund reverses THIS,
+    # never a fresh TIER_WORKER_SHARE_BPS recompute that could drift if the config
+    # changes between payout and clawback.
+    txn.meta = {"worker_id": str(worker_id), "worker_cents": worker_cents,
+                "platform_cents": platform_cents}
+    db.flush()
+    return txn
 
 
 def dispute_fee_charge(
-    db: Session, poster_id: uuid.UUID, fee_cents: int, task_id: uuid.UUID
+    db: Session, poster_id: uuid.UUID, fee_cents: int, task_id: uuid.UUID, currency: str = "USD"
 ) -> LedgerTransaction:
-    available = get_or_create_account(db, AccountKind.AVAILABLE, user_id=poster_id)
-    platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE)
+    available = get_or_create_account(
+        db, AccountKind.AVAILABLE, user_id=poster_id, currency=currency
+    )
+    platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE, currency=currency)
     _lock(db, available)
     if balance(db, available) < fee_cents:
         raise InsufficientFundsError("insufficient funds for the dispute fee")
@@ -136,10 +150,12 @@ def dispute_fee_charge(
 
 
 def dispute_fee_refund(
-    db: Session, poster_id: uuid.UUID, fee_cents: int, task_id: uuid.UUID
+    db: Session, poster_id: uuid.UUID, fee_cents: int, task_id: uuid.UUID, currency: str = "USD"
 ) -> LedgerTransaction:
-    available = get_or_create_account(db, AccountKind.AVAILABLE, user_id=poster_id)
-    platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE)
+    available = get_or_create_account(
+        db, AccountKind.AVAILABLE, user_id=poster_id, currency=currency
+    )
+    platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE, currency=currency)
     return _post(
         db,
         TxnKind.DISPUTE_FEE_REFUND,
@@ -149,9 +165,29 @@ def dispute_fee_refund(
 
 
 def dispute_refund(db: Session, task: Task, worker_id: uuid.UUID) -> LedgerTransaction:
-    """Reverse a released payout after a lost dispute. The worker clawback can drive a
-    dev-phase negative balance; production prevents that via the 72h payout hold
-    aligned with the dispute window (docs/payout-rails.md)."""
+    """Reverse a released payout after a lost dispute. Reads the exact split from the
+    original ESCROW_RELEASE transaction's recorded meta (release_escrow) rather than
+    recomputing via TIER_WORKER_SHARE_BPS, so a later tier-share config change can never
+    desync the reversal from what was actually paid. The worker clawback can drive a
+    dev-phase negative balance; production prevents that via the 72h payout hold aligned
+    with the dispute window (docs/payout-rails.md)."""
+    original = (
+        db.execute(
+            select(LedgerTransaction)
+            .where(
+                LedgerTransaction.task_id == task.id,
+                LedgerTransaction.kind == TxnKind.ESCROW_RELEASE,
+            )
+            .order_by(LedgerTransaction.created_at.desc())
+        )
+        .scalars()
+        .first()
+    )
+    if original is None or "worker_cents" not in original.meta:
+        raise InvalidStateError("no recorded escrow-release to reverse for this task")
+    worker_cents = original.meta["worker_cents"]
+    platform_cents = original.meta["platform_cents"]
+
     worker_available = get_or_create_account(
         db, AccountKind.AVAILABLE, user_id=worker_id, currency=task.currency
     )
@@ -160,8 +196,6 @@ def dispute_refund(db: Session, task: Task, worker_id: uuid.UUID) -> LedgerTrans
     )
     platform = get_or_create_account(db, AccountKind.PLATFORM_REVENUE, currency=task.currency)
     _lock(db, worker_available)
-    worker_cents = int(task.price_cents * TIER_WORKER_SHARE[task.tier])
-    platform_cents = task.price_cents - worker_cents
     return _post(
         db,
         TxnKind.DISPUTE_REFUND,
@@ -247,6 +281,39 @@ def withdraw(
     return _post(
         db, TxnKind.WITHDRAWAL, [(available, -amount_cents), (external, amount_cents)]
     )
+
+
+def list_recent_entries(
+    db: Session, user_id: uuid.UUID, currency: str, limit: int
+) -> list[dict]:
+    """Recent ledger activity across all of this user's accounts (AVAILABLE + ESCROW) —
+    powers the mobile wallet screen's activity list (blueprint §7, Phase 3.2)."""
+    accounts = db.execute(
+        select(Account.id, Account.kind).where(
+            Account.user_id == user_id, Account.currency == currency
+        )
+    ).all()
+    kind_by_account = {row.id: row.kind for row in accounts}
+    if not kind_by_account:
+        return []
+    rows = db.execute(
+        select(LedgerEntry, LedgerTransaction.kind, LedgerTransaction.created_at)
+        .join(LedgerTransaction, LedgerTransaction.id == LedgerEntry.txn_id)
+        .where(LedgerEntry.account_id.in_(kind_by_account.keys()))
+        .order_by(LedgerTransaction.created_at.desc())
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "id": entry.id,
+            "kind": txn_kind,
+            "account_kind": kind_by_account[entry.account_id],
+            "amount_cents": entry.amount_cents,
+            "currency": currency,
+            "created_at": created_at,
+        }
+        for entry, txn_kind, created_at in rows
+    ]
 
 
 def refund_escrow(db: Session, task: Task) -> LedgerTransaction:

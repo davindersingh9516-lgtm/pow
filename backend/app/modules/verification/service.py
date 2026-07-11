@@ -106,7 +106,7 @@ def _check_vision(task: Task, media: list[ProofMedia]) -> dict:
     ext = primary.storage_key.rsplit(".", 1)[-1] if "." in primary.storage_key else "jpg"
     try:
         image_bytes = get_storage().read(primary.storage_key)
-    except OSError:
+    except (OSError, ValueError):
         if checker.provider == "dev-stub":
             image_bytes = b""  # dev-stub never inspects bytes — safe to proceed
         else:
@@ -126,6 +126,36 @@ def _check_vision(task: Task, media: list[ProofMedia]) -> dict:
             "matches_task": False,
             "error": f"vision check failed: {exc}",
         }
+
+
+def _flag_reasons(checks: dict) -> list[str]:
+    """Human-readable summary of every failed check — the review queue and the
+    fraud-catch demo act render this directly instead of raw booleans (blueprint §5.9)."""
+    reasons = []
+    if not checks["gps_within_radius"]:
+        reasons.append("Capture location is outside the task's geofence")
+    if checks["media_count"] == 0:
+        reasons.append("No media attached to this proof")
+    if checks["duplicate_media"]:
+        reasons.append("Media matches a photo already submitted on another proof")
+    if not checks["attestation_valid"]:
+        reasons.append("Device attestation did not pass")
+    travel = checks["travel"]
+    if travel["impossible"]:
+        reasons.append(
+            f"Implied travel speed since the worker's last proof was "
+            f"{travel['implied_speed_kmh']} km/h — physically impossible"
+        )
+    vision = checks["vision"]
+    if vision.get("looks_genuine") is not True:
+        reasons.append(
+            vision.get("reasoning") or "Vision check: image does not look like a genuine capture"
+        )
+    elif vision.get("matches_task") is not True:
+        reasons.append(
+            vision.get("reasoning") or "Vision check: image doesn't match the task instructions"
+        )
+    return reasons
 
 
 def run_prechecks(db: Session, proof: Proof, task: Task) -> dict:
@@ -151,6 +181,7 @@ def run_prechecks(db: Session, proof: Proof, task: Task) -> dict:
         and vision.get("looks_genuine") is True
         and vision.get("matches_task") is True
     )
+    checks["flag_reasons"] = [] if checks["all_passed"] else _flag_reasons(checks)
     return checks
 
 

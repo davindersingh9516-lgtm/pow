@@ -49,12 +49,25 @@ def test_engine() -> Generator[Engine, None, None]:
 @pytest.fixture()
 def db(test_engine: Engine) -> Generator[Session, None, None]:
     tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
-    with test_engine.begin() as conn:
+    # AUTOCOMMIT + a short lock_timeout on its own connection: the TRUNCATE must
+    # never sit behind a lingering transaction from a previous test — if it would,
+    # fail fast with a clear Postgres error instead of hanging for minutes (this is
+    # what made the suite flaky: some routes, e.g. the attestation-failure path in
+    # proofs/service.py, call db.commit() mid-request, which can otherwise leave a
+    # transaction open on this session's connection past the test's end).
+    with test_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(text("SET lock_timeout = '5s'"))
         conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+
     session_factory = sessionmaker(bind=test_engine, expire_on_commit=False)
     session = session_factory()
-    yield session
-    session.close()
+    try:
+        yield session
+    finally:
+        # Always end this test's transaction before the connection returns to the
+        # pool, so the NEXT test's TRUNCATE never contends with it.
+        session.rollback()
+        session.close()
 
 
 @pytest.fixture()

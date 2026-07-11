@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user_id
@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.modules.wallet import service
 from app.modules.wallet.models import AccountKind
-from app.modules.wallet.schemas import BalanceOut, DepositIn, WithdrawIn
+from app.modules.wallet.schemas import BalanceOut, DepositIn, TransactionOut, WithdrawIn
 
 router = APIRouter(prefix="/v1/wallet", tags=["wallet"])
 
@@ -62,3 +62,17 @@ def get_balance(
     db: Session = Depends(get_db),
 ) -> BalanceOut:
     return _balance_out(db, user_id, currency)
+
+
+@router.get("/transactions", response_model=list[TransactionOut])
+def get_transactions(
+    limit: int = Query(default=20, ge=1, le=100),
+    currency: str = "USD",
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> list[TransactionOut]:
+    """Self-only — every user reads their own ledger activity (mobile wallet screen)."""
+    return [
+        TransactionOut.model_validate(row)
+        for row in service.list_recent_entries(db, user_id, currency, limit)
+    ]

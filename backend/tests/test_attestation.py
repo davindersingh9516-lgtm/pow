@@ -71,7 +71,7 @@ def test_session_is_single_use(client: TestClient) -> None:
     priv, pub = make_keypair()
     session = open_session(client, task["id"], worker, pub).json()
 
-    body = build_submission(session, priv)
+    body = build_submission(client, worker, session, priv)
     assert (
         client.post(f"/v1/tasks/{task['id']}/proof", json=body, headers=worker_hdr).status_code
         == 201
@@ -87,7 +87,7 @@ def test_session_is_single_use(client: TestClient) -> None:
         headers=admin_hdr(admin),
     )
     # ...but replaying the ORIGINAL session (fresh media, valid signature) must fail.
-    replay = build_submission(session, priv)
+    replay = build_submission(client, worker, session, priv)
     resp = client.post(f"/v1/tasks/{task['id']}/proof", json=replay, headers=worker_hdr)
     assert resp.status_code == 409
     assert "not usable" in resp.json()["detail"]
@@ -103,7 +103,7 @@ def test_expired_session_rejected(client: TestClient, db: Session) -> None:
         .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
     )
     db.commit()
-    body = build_submission(session, priv)
+    body = build_submission(client, worker, session, priv)
     resp = client.post(
         f"/v1/tasks/{task['id']}/proof", json=body, headers={"X-User-Id": worker["id"]}
     )
@@ -118,7 +118,7 @@ def test_superseded_session_unusable(client: TestClient) -> None:
     old = open_session(client, task["id"], worker, pub, fingerprint=fingerprint).json()
     # Re-issuing supersedes the old nonce — a capture pre-staged against it is dead.
     open_session(client, task["id"], worker, pub, fingerprint=fingerprint)
-    body = build_submission(old, priv)
+    body = build_submission(client, worker, old, priv)
     resp = client.post(
         f"/v1/tasks/{task['id']}/proof", json=body, headers={"X-User-Id": worker["id"]}
     )

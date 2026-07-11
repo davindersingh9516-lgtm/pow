@@ -6,8 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user_id
+from app.core.config import settings
 from app.core.db import get_db
-from app.core.errors import NotFoundError
+from app.core.errors import ForbiddenError, NotFoundError
 from app.modules.users import service
 from app.modules.users.models import KycStatus, User, UserRole
 from app.modules.users.schemas import UserCreate, UserOut
@@ -41,6 +42,11 @@ class KycDecision(BaseModel):
 
 @router.post("/v1/users", response_model=UserOut, status_code=201)
 def create_user(body: UserCreate, db: Session = Depends(get_db)) -> User:
+    # Self-registering as admin would let anyone bypass every admin-gated endpoint —
+    # the same dev-only convention already used for the dev faucet and dev-stub
+    # attestation (real admin accounts are provisioned out-of-band in production).
+    if body.role == UserRole.ADMIN and settings.app_env != "dev":
+        raise ForbiddenError("admin accounts cannot self-register outside dev")
     user = User(
         role=body.role,
         display_name=body.display_name,

@@ -108,7 +108,13 @@ def decide_proof(
     db: Session = Depends(get_db),
 ) -> ProofOut:
     admin = require_role(db, user_id, UserRole.ADMIN)
-    proof = proofs_service.get_proof(db, proof_id)
+    # Row-lock before the status check: two concurrent decisions on the same proof
+    # (double-approve race) must serialize, not both read IN_VALIDATION and both pay.
+    proof = db.execute(
+        select(Proof).where(Proof.id == proof_id).with_for_update()
+    ).scalar_one_or_none()
+    if proof is None:
+        raise NotFoundError("proof not found")
     if proof.status != ProofStatus.IN_VALIDATION:
         raise InvalidStateError(f"proof is not awaiting review (status={proof.status})")
     task = db.get(Task, proof.task_id)

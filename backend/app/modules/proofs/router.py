@@ -2,13 +2,16 @@ import base64
 import uuid
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user_id
 from app.core.db import get_db
 from app.core.errors import ForbiddenError, InvalidStateError, NotFoundError
 from app.modules.proofs import service
+from app.modules.proofs.models import MediaKind, ProofMedia
 from app.modules.proofs.schemas import MediaUploadIn, MediaUploadOut, ProofOut, ProofSubmit
+from app.modules.proofs.storage import get_storage
 from app.modules.tasks.models import Task
 from app.modules.users.models import UserRole
 from app.modules.users.service import get_user
@@ -75,3 +78,28 @@ def get_proof(
     if user.role != UserRole.ADMIN and user_id not in (proof.worker_id, task.poster_id):
         raise ForbiddenError("not a party to this proof")
     return ProofOut.from_proof(proof, service.get_media(db, proof_id))
+
+
+@router.get("/v1/proofs/{proof_id}/media/{media_id}")
+def get_proof_media(
+    proof_id: uuid.UUID,
+    media_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Serves the actual captured bytes — without this, the review queue and the live
+    map can only show a sha256 prefix, and a reviewer approves proofs blind. Same
+    party/admin gate as GET /v1/proofs/{id} (docs/privacy-baseline.md §6)."""
+    proof = service.get_proof(db, proof_id)
+    task = db.get(Task, proof.task_id)
+    if task is None:
+        raise NotFoundError("task not found")
+    user = get_user(db, user_id)
+    if user.role != UserRole.ADMIN and user_id not in (proof.worker_id, task.poster_id):
+        raise ForbiddenError("not a party to this proof")
+    media = db.get(ProofMedia, media_id)
+    if media is None or media.proof_id != proof_id:
+        raise NotFoundError("media not found")
+    content_type = "image/jpeg" if media.kind == MediaKind.PHOTO else "video/mp4"
+    data = get_storage().read(media.storage_key)
+    return Response(content=data, media_type=content_type)

@@ -32,7 +32,9 @@ python -m venv .venv
 pip install -e ".[dev]"
 
 # 3. Env + migrations
-copy ..\.env.example ..\.env
+# NOTE: pydantic-settings loads `.env` relative to CWD — since uvicorn/alembic run
+# FROM backend/, the file must land at backend\.env, NOT the repo root.
+copy ..\.env.example .env
 alembic upgrade head
 
 # 4. Run
@@ -42,7 +44,11 @@ uvicorn app.main:app --reload
 # 5. Background jobs (claim relist, task expiry, push) — separate terminal:
 celery -A app.core.celery_app worker -B --pool=solo   # --pool=solo on Windows
 
-# Demo data: python -m app.scripts.seed_demo
+# Demo data (fills the dashboard with a realistic marketplace): python -m app.scripts.seed_demo
+
+# One-command 4-act investor demo against the LIVE server (task -> paid proof ->
+# 2 fraud beats caught with visible reasons) — see DEMO-READINESS-PLAN.md §1.3:
+# python -m app.scripts.demo_flow
 
 # Red-team catch-rate (pitch KPI, blueprint §5/§10/§11):
 python -m app.scripts.redteam_report --rounds 25 --out ../pitch/catch-rate.md
