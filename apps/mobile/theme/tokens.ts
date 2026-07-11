@@ -25,16 +25,31 @@ export const palette = {
 
   // Semantic
   warning: "#FFC24B",
+  warning900: "#3D2E0A", // subtle fills / badges
   danger: "#FF5D5D",
+  danger900: "#3D1414", // subtle fills / badges
   info: "#5B9DFF",
   escrow: "#B48BFF", // escrow-status surfaces get their own hue
+  escrow900: "#2A1E45", // subtle fills / badges
 } as const;
 
 export const typography = {
-  // Display face for numerals/hero stats; clean text face for everything else.
-  // Font files land with Expo init; keep family names stable.
-  display: { fontFamily: "ClashDisplay", weights: [500, 600, 700] },
-  text: { fontFamily: "Inter", weights: [400, 500, 600] },
+  // Display face for numerals/hero stats (price, balance, payout) — Space Grotesk,
+  // the crypto-native display face (Uniswap et al.), OFL-licensed via Google Fonts.
+  // Clean text face for everything else — Inter, same license. React Native custom
+  // fonts are one-weight-per-family-name (not fontFamily + fontWeight) — these are
+  // the exact loaded names; see theme/useAppFonts.ts, which must load before any
+  // screen renders text, or these fall back to the OS system font silently.
+  display: {
+    medium: "SpaceGrotesk_500Medium",
+    semibold: "SpaceGrotesk_600SemiBold",
+    bold: "SpaceGrotesk_700Bold",
+  },
+  text: {
+    regular: "Inter_400Regular",
+    medium: "Inter_500Medium",
+    semibold: "Inter_600SemiBold",
+  },
   size: { xs: 12, sm: 14, md: 16, lg: 20, xl: 24, hero: 34 },
   lineHeight: { tight: 1.15, normal: 1.4, relaxed: 1.6 },
 } as const;
@@ -53,3 +68,10 @@ export const motion = {
 } as const;
 
 export const hitTarget = { min: 44 } as const; // px — accessibility floor, non-negotiable
+
+// Translucent surfaces over the live camera feed (blueprint §7.4) — named here so
+// no raw rgba() strings live in feature code.
+export const overlay = {
+  scrim: "rgba(10, 11, 13, 0.78)", // bottom sheet over the camera feed
+  textShadow: "rgba(0, 0, 0, 0.8)", // legibility shadow for text over the camera feed
+} as const;

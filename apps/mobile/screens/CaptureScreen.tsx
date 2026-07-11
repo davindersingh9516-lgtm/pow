@@ -10,7 +10,7 @@ import * as Location from 'expo-location';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Pill } from '../components/ui';
+import { Button } from '../components/ui';
 import { ApiError, CaptureSession, Proof, Task, api } from '../lib/api';
 import {
   capturedAtNow,
@@ -19,7 +19,7 @@ import {
   signPayloadHash,
 } from '../lib/crypto';
 import { AppIdentity } from '../lib/identity';
-import { palette, radius, spacing, typography } from '../theme/tokens';
+import { overlay, palette, radius, spacing, typography } from '../theme/tokens';
 
 type Phase =
   | { name: 'permission' }
@@ -28,6 +28,40 @@ type Phase =
   | { name: 'submitting'; step: string }
   | { name: 'error'; message: string };
 
+// Mirrors the exact step strings set below — drives the progress dots.
+const STEPS = ['Capturing', 'Locking GPS', 'Uploading photo', 'Signing payload', 'Submitting proof'];
+
+function StepProgress({ current }: { current: string }) {
+  const idx = STEPS.findIndex((s) => current.startsWith(s));
+  return (
+    <View style={styles.stepRow}>
+      {STEPS.map((s, i) => (
+        <View
+          key={s}
+          style={[
+            styles.stepDot,
+            i < idx && styles.stepDotDone,
+            i === idx && styles.stepDotActive,
+          ]}
+        />
+      ))}
+    </View>
+  );
+}
+
+function ViewfinderFrame() {
+  return (
+    <View style={styles.frameWrap} pointerEvents="none">
+      <View style={styles.frame}>
+        <View style={[styles.corner, styles.cornerTL]} />
+        <View style={[styles.corner, styles.cornerTR]} />
+        <View style={[styles.corner, styles.cornerBL]} />
+        <View style={[styles.corner, styles.cornerBR]} />
+      </View>
+    </View>
+  );
+}
+
 export function CaptureScreen({
   task,
   identity,
@@ -35,7 +69,7 @@ export function CaptureScreen({
 }: {
   task: Task;
   identity: AppIdentity;
-  onDone: (proof: Proof) => void;
+  onDone: (proof: Proof, task: Task) => void;
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [phase, setPhase] = useState<Phase>({ name: 'permission' });
@@ -115,7 +149,7 @@ export function CaptureScreen({
         ],
       });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      onDone(proof);
+      onDone(proof, task);
     } catch (e) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setPhase({ name: 'error', message: e instanceof ApiError ? e.message : String(e) });
@@ -147,24 +181,33 @@ export function CaptureScreen({
   return (
     <View style={styles.container}>
       <CameraView ref={cameraRef} style={styles.camera} facing="back" />
+      {phase.name === 'ready' && <ViewfinderFrame />}
       <View style={styles.overlayTop}>
         <Text style={styles.instruction} numberOfLines={2}>
           {task.title}
         </Text>
         {phase.name === 'ready' && (
-          <Pill tone="green" label={`CODE ${phase.session.challenge_nonce.slice(0, 8).toUpperCase()}`} />
+          <View style={styles.challengeCard}>
+            <Text style={styles.challengeLabel}>Show this code if asked</Text>
+            <Text style={styles.challengeCode}>
+              {phase.session.challenge_nonce.slice(0, 8).toUpperCase()}
+            </Text>
+          </View>
         )}
       </View>
       <View style={styles.overlayBottom}>
         {phase.name === 'ready' ? (
           <>
-            <Text style={styles.hint}>Frame the subject, then capture. GPS + time are sealed in.</Text>
+            <Text style={styles.hint}>Frame the subject inside the guide, then capture.</Text>
             <Button label="◉  Capture proof" onPress={() => capture(phase.session)} />
           </>
+        ) : phase.name === 'submitting' ? (
+          <>
+            <StepProgress current={phase.step} />
+            <Text style={styles.step}>{phase.step}</Text>
+          </>
         ) : (
-          <Text style={styles.step}>
-            {phase.name === 'submitting' ? phase.step : 'Opening attested session…'}
-          </Text>
+          <Text style={styles.step}>Opening attested session…</Text>
         )}
       </View>
     </View>
@@ -181,6 +224,31 @@ const styles = StyleSheet.create({
     gap: spacing.lg,
     paddingHorizontal: spacing.xl,
   },
+  frameWrap: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  frame: { width: '78%', aspectRatio: 1.1 },
+  corner: { position: 'absolute', width: 28, height: 28, borderColor: palette.verified500 },
+  cornerTL: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: radius.sm },
+  cornerTR: {
+    top: 0,
+    right: 0,
+    borderTopWidth: 3,
+    borderRightWidth: 3,
+    borderTopRightRadius: radius.sm,
+  },
+  cornerBL: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 3,
+    borderLeftWidth: 3,
+    borderBottomLeftRadius: radius.sm,
+  },
+  cornerBR: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 3,
+    borderRightWidth: 3,
+    borderBottomRightRadius: radius.sm,
+  },
   overlayTop: {
     position: 'absolute',
     top: spacing.lg,
@@ -194,19 +262,64 @@ const styles = StyleSheet.create({
     left: spacing.lg,
     right: spacing.lg,
     gap: spacing.md,
-    backgroundColor: 'rgba(10, 11, 13, 0.75)',
+    backgroundColor: overlay.scrim,
     borderRadius: radius.lg,
     padding: spacing.lg,
   },
-  title: { color: palette.textPrimary, fontSize: typography.size.lg, fontWeight: '700' },
+  challengeCard: {
+    alignSelf: 'flex-start',
+    backgroundColor: overlay.scrim,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: palette.verified900,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    gap: 2,
+  },
+  challengeLabel: {
+    color: palette.textSecondary,
+    fontSize: typography.size.xs,
+    fontFamily: typography.text.medium,
+    letterSpacing: 0.5,
+  },
+  challengeCode: {
+    color: palette.verified500,
+    fontSize: typography.size.lg,
+    fontFamily: typography.display.semibold,
+    letterSpacing: 2,
+  },
+  title: {
+    color: palette.textPrimary,
+    fontSize: typography.size.lg,
+    fontFamily: typography.text.semibold,
+  },
   instruction: {
     color: palette.textPrimary,
     fontSize: typography.size.md,
-    fontWeight: '600',
-    textShadowColor: 'rgba(0,0,0,0.8)',
+    fontFamily: typography.text.semibold,
+    textShadowColor: overlay.textShadow,
     textShadowRadius: 4,
   },
-  hint: { color: palette.textSecondary, fontSize: typography.size.sm, textAlign: 'center' },
-  step: { color: palette.verified500, fontSize: typography.size.md, textAlign: 'center' },
-  error: { color: palette.danger, fontSize: typography.size.sm, textAlign: 'center' },
+  hint: {
+    color: palette.textSecondary,
+    fontSize: typography.size.sm,
+    textAlign: 'center',
+    fontFamily: typography.text.regular,
+  },
+  step: {
+    color: palette.verified500,
+    fontSize: typography.size.md,
+    textAlign: 'center',
+    fontFamily: typography.text.medium,
+  },
+  error: {
+    color: palette.danger,
+    fontSize: typography.size.sm,
+    textAlign: 'center',
+    fontFamily: typography.text.regular,
+  },
+  stepRow: { flexDirection: 'row', gap: spacing.xs, justifyContent: 'center' },
+  stepDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: palette.ink600 },
+  stepDotActive: { backgroundColor: palette.verified500, width: 20 },
+  stepDotDone: { backgroundColor: palette.verified600 },
 });

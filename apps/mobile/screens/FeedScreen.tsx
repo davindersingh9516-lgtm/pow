@@ -1,5 +1,6 @@
+import { FlashList } from '@shopify/flash-list';
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { EmptyState, Pill, Skeleton, money } from '../components/ui';
 import { Task, api } from '../lib/api';
@@ -16,9 +17,11 @@ const CATEGORY_LABEL: Record<string, string> = {
 export function FeedScreen({
   workerId,
   onOpenTask,
+  onOpenWallet,
 }: {
   workerId: string;
   onOpenTask: (task: Task) => void;
+  onOpenWallet: () => void;
 }) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [balanceCents, setBalanceCents] = useState<number | null>(null);
@@ -47,7 +50,9 @@ export function FeedScreen({
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.heading}>Nearby tasks</Text>
-        <Pill tone="green" label={balanceCents === null ? '…' : money(balanceCents)} />
+        <Pressable onPress={onOpenWallet} hitSlop={8}>
+          <Pill tone="green" label={balanceCents === null ? '…' : money(balanceCents)} />
+        </Pressable>
       </View>
       {tasks === null ? (
         <View style={{ gap: spacing.md }}>
@@ -56,13 +61,14 @@ export function FeedScreen({
           <Skeleton />
         </View>
       ) : (
-        <FlatList
+        <FlashList
           data={tasks}
           keyExtractor={(t) => t.id}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.verified500} />
           }
-          contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.xxl }}
+          contentContainerStyle={{ paddingBottom: spacing.xxl }}
+          ItemSeparatorComponent={() => <View style={{ height: spacing.md }} />}
           ListEmptyComponent={
             <EmptyState
               title="No open tasks right now"
@@ -94,7 +100,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingTop: spacing.sm,
   },
-  heading: { color: palette.textPrimary, fontSize: typography.size.xl, fontWeight: '700' },
+  heading: {
+    color: palette.textPrimary,
+    fontSize: typography.size.xl,
+    fontFamily: typography.text.semibold,
+  },
   card: {
     backgroundColor: palette.ink800,
     borderRadius: radius.lg,
@@ -103,7 +113,15 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
   },
-  cardTitle: { color: palette.textPrimary, fontSize: typography.size.md, fontWeight: '600' },
+  cardTitle: {
+    color: palette.textPrimary,
+    fontSize: typography.size.md,
+    fontFamily: typography.text.semibold,
+  },
   cardRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  price: { color: palette.verified500, fontSize: typography.size.lg, fontWeight: '700' },
+  price: {
+    color: palette.verified500,
+    fontSize: typography.size.lg,
+    fontFamily: typography.display.bold,
+  },
 });

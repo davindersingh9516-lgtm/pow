@@ -78,7 +78,11 @@ export function TaskScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: spacing.lg, gap: spacing.lg, paddingTop: spacing.sm },
-  title: { color: palette.textPrimary, fontSize: typography.size.xl, fontWeight: '700' },
+  title: {
+    color: palette.textPrimary,
+    fontSize: typography.size.xl,
+    fontFamily: typography.text.semibold,
+  },
   rowWrap: { flexDirection: 'row', gap: spacing.sm },
   priceCard: {
     backgroundColor: palette.ink800,
@@ -89,9 +93,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
-  priceLabel: { color: palette.textSecondary, fontSize: typography.size.sm },
-  price: { color: palette.verified500, fontSize: typography.size.hero, fontWeight: '700' },
-  priceHint: { color: palette.textMuted, fontSize: typography.size.sm, textAlign: 'center' },
-  error: { color: palette.danger, fontSize: typography.size.sm },
-  claimHint: { color: palette.textMuted, fontSize: typography.size.sm, textAlign: 'center' },
+  priceLabel: {
+    color: palette.textSecondary,
+    fontSize: typography.size.sm,
+    fontFamily: typography.text.regular,
+  },
+  price: {
+    color: palette.verified500,
+    fontSize: typography.size.hero,
+    fontFamily: typography.display.bold,
+  },
+  priceHint: {
+    color: palette.textMuted,
+    fontSize: typography.size.sm,
+    textAlign: 'center',
+    fontFamily: typography.text.regular,
+  },
+  error: { color: palette.danger, fontSize: typography.size.sm, fontFamily: typography.text.regular },
+  claimHint: {
+    color: palette.textMuted,
+    fontSize: typography.size.sm,
+    textAlign: 'center',
+    fontFamily: typography.text.regular,
+  },
 });

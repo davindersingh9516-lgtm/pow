@@ -62,9 +62,9 @@ export function Pill({ label, tone = 'neutral' }: { label: string; tone?: 'neutr
   const colors: Record<string, { bg: string; fg: string }> = {
     neutral: { bg: palette.ink700, fg: palette.textSecondary },
     green: { bg: palette.verified900, fg: palette.verified500 },
-    amber: { bg: '#3D2E0A', fg: palette.warning },
-    red: { bg: '#3D1414', fg: palette.danger },
-    violet: { bg: '#2A1E45', fg: palette.escrow },
+    amber: { bg: palette.warning900, fg: palette.warning },
+    red: { bg: palette.danger900, fg: palette.danger },
+    violet: { bg: palette.escrow900, fg: palette.escrow },
   };
   const c = colors[tone];
   return (
@@ -122,7 +122,7 @@ const styles = StyleSheet.create({
   },
   buttonLabel: {
     fontSize: typography.size.md,
-    fontWeight: '600',
+    fontFamily: typography.text.semibold,
   },
   pill: {
     borderRadius: radius.pill,
@@ -132,7 +132,7 @@ const styles = StyleSheet.create({
   },
   pillLabel: {
     fontSize: typography.size.xs,
-    fontWeight: '600',
+    fontFamily: typography.text.semibold,
     letterSpacing: 0.5,
     textTransform: 'uppercase',
   },
@@ -144,12 +144,13 @@ const styles = StyleSheet.create({
   emptyTitle: {
     color: palette.textPrimary,
     fontSize: typography.size.lg,
-    fontWeight: '600',
+    fontFamily: typography.text.semibold,
   },
   emptyHint: {
     color: palette.textMuted,
     fontSize: typography.size.sm,
     textAlign: 'center',
     paddingHorizontal: spacing.xl,
+    fontFamily: typography.text.regular,
   },
 });

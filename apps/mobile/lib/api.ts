@@ -30,7 +30,21 @@ export type CaptureSession = {
   expires_at: string;
 };
 
-export type Balance = { available_cents: number; escrow_cents: number; currency: string };
+export type Balance = {
+  available_cents: number;
+  escrow_cents: number;
+  withdrawable_cents: number;
+  currency: string;
+};
+
+export type Transaction = {
+  id: string;
+  kind: string;
+  account_kind: string;
+  amount_cents: number;
+  currency: string;
+  created_at: string;
+};
 
 export class ApiError extends Error {
   constructor(
@@ -80,6 +94,8 @@ export const api = {
   claim: (id: string, userId: string) =>
     request<Task>(`/v1/tasks/${id}/claim`, { method: 'POST', userId }),
   balance: (userId: string) => request<Balance>('/v1/wallet/balance', { userId }),
+  transactions: (userId: string) =>
+    request<Transaction[]>('/v1/wallet/transactions', { userId }),
   openCaptureSession: (
     taskId: string,
     userId: string,
